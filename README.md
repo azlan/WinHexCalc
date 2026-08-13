@@ -1,10 +1,13 @@
+
+
 # WinHexCalc
 
 Easy to use calculator
 
-##Usage
+## Usage
 
-###C-like math expression
+### C-like math expression
+Supports decimal, hexadecimal (`0x` or `h` suffix), binary (`0b` or `b` suffix), and octal (`0` prefix) numbers, along with bitwise operators (`^`, `&`, `|`).
 ![Screenshot](https://cloud.githubusercontent.com/assets/818761/20701212/be9fc028-b64c-11e6-8800-081a9eabb858.png)
 
 ## Downloads
