@@ -34,6 +34,8 @@ const int kOutputTextX = 16;
 const int kOutputFirstBaseline = 70;
 const int kOutputRowHeight = 20;
 const int kOutputFontSize = 14;
+const int kTitleBarHeight = 36;
+const int kTitleButtonWidth = 40;
 
 // Symbols come from the compositor keymap via libxkbcommon, so layout,
 // shift level and caps lock all work; the table below is only a fallback.
@@ -85,6 +87,8 @@ struct App {
 	bool running = true;
 	bool shift = false;
 	bool alwaysOnTop = false;
+	bool serverDecorated = false;
+	bool maximized = false;
 	int pointerX = 0;
 	int pointerY = 0;
 	std::string input;
@@ -107,6 +111,14 @@ struct App {
 	// Override with WINHEXCALC_KEYCODE_OFFSET=0 on conforming compositors.
 	int keycodeOffset = 8;
 };
+
+int contentTop(const App& app) {
+	return app.serverDecorated ? 0 : kTitleBarHeight;
+}
+
+int contentHeight(const App& app) {
+	return app.height - contentTop(app);
+}
 
 extern wl_buffer_listener bufferListener;
 
@@ -225,7 +237,8 @@ void setFont(cairo_t* cr) {
 // Map a surface-local point in the output box to a byte offset in app.output.
 size_t outputIndexAt(const App& app, int x, int y) {
 	// Glyphs sit above the baseline; row 0 occupies roughly y = 56..70.
-	int row = (y - (kOutputFirstBaseline - kOutputFontSize)) / kOutputRowHeight;
+	int row = (y - contentTop(app) - (kOutputFirstBaseline - kOutputFontSize)) /
+		kOutputRowHeight;
 	if (row < 0)
 		row = 0;
 
@@ -264,7 +277,8 @@ size_t outputIndexAt(const App& app, int x, int y) {
 }
 
 bool inOutputBox(const App& app, int x, int y) {
-	return x >= 10 && x < app.width - 10 && y >= 50 && y < app.height - 50;
+	return x >= 10 && x < app.width - 10 &&
+		y >= contentTop(app) + 50 && y < app.height - 50;
 }
 
 void binaryString(unsigned int value, char out[36]) {
@@ -378,6 +392,42 @@ void releaseBuffer(void* data, wl_buffer*) {
 
 wl_buffer_listener bufferListener = { releaseBuffer };
 
+void drawTitleBar(const App& app, cairo_t* cr) {
+	cairo_set_source_rgb(cr, 0.16, 0.16, 0.18);
+	cairo_rectangle(cr, 0, 0, app.width, kTitleBarHeight);
+	cairo_fill(cr);
+
+	setFont(cr);
+	cairo_set_font_size(cr, 13);
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	const char* title = "WinHexCalc (Wayland)";
+	cairo_text_extents_t extents;
+	cairo_text_extents(cr, title, &extents);
+	cairo_move_to(cr, (app.width - extents.width) / 2 - extents.x_bearing, 23);
+	cairo_show_text(cr, title);
+
+	int closeX = app.width - kTitleButtonWidth;
+	int maxX = closeX - kTitleButtonWidth;
+	int minX = maxX - kTitleButtonWidth;
+	cairo_set_line_width(cr, 1.2);
+	cairo_move_to(cr, minX + 12, 18);
+	cairo_line_to(cr, minX + 28, 18);
+	cairo_stroke(cr);
+	if (app.maximized) {
+		cairo_rectangle(cr, maxX + 12, 14, 12, 12);
+		cairo_rectangle(cr, maxX + 16, 11, 12, 12);
+	} else {
+		cairo_rectangle(cr, maxX + 12, 13, 16, 12);
+	}
+	cairo_stroke(cr);
+	cairo_move_to(cr, closeX + 13, 13);
+	cairo_line_to(cr, closeX + 27, 27);
+	cairo_move_to(cr, closeX + 27, 13);
+	cairo_line_to(cr, closeX + 13, 27);
+	cairo_stroke(cr);
+	cairo_set_font_size(cr, kOutputFontSize);
+}
+
 void drawFrame(App& app, Buffer& target) {
 	int pixelWidth = app.width * app.scale;
 	int pixelHeight = app.height * app.scale;
@@ -389,6 +439,9 @@ void drawFrame(App& app, Buffer& target) {
 
 	cairo_set_source_rgb(cr, 1, 1, 1);
 	cairo_paint(cr);
+	if (!app.serverDecorated)
+		drawTitleBar(app, cr);
+	cairo_translate(cr, 0, contentTop(app));
 	setFont(cr);
 	cairo_set_source_rgb(cr, 0, 0, 0);
 	cairo_set_line_width(cr, 1);
@@ -406,10 +459,10 @@ void drawFrame(App& app, Buffer& target) {
 	cairo_stroke(cr);
 
 	// Multiline output box.
-	cairo_rectangle(cr, 10.5, 50.5, app.width - 20.0, app.height - 100.0);
+	cairo_rectangle(cr, 10.5, 50.5, app.width - 20.0, contentHeight(app) - 100.0);
 	cairo_stroke(cr);
 	cairo_save(cr);
-	cairo_rectangle(cr, 12, 52, app.width - 24, app.height - 104);
+	cairo_rectangle(cr, 12, 52, app.width - 24, contentHeight(app) - 104);
 	cairo_clip(cr);
 	size_t selectedFrom = std::min(app.selectStart, app.selectEnd);
 	size_t selectedTo = std::max(app.selectStart, app.selectEnd);
@@ -447,7 +500,7 @@ void drawFrame(App& app, Buffer& target) {
 
 	// "Always on Top" checkbox (visual state; see note in main()).
 	int boxX = app.width - 170;
-	int boxY = app.height - 40;
+	int boxY = contentHeight(app) - 40;
 	cairo_rectangle(cr, boxX + 0.5, boxY + 8.5, 15, 15);
 	cairo_stroke(cr);
 	if (app.alwaysOnTop) {
@@ -562,9 +615,27 @@ wl_surface_listener surfaceListener = {
 	surfaceEnter, surfaceLeave, surfacePreferredScale, surfacePreferredTransform
 };
 
+enum class TitleHit { None, Move, Minimize, Maximize, Close };
+
+TitleHit titleHit(const App& app, int x, int y) {
+	if (app.serverDecorated || y < 0 || y >= kTitleBarHeight ||
+		x < 0 || x >= app.width)
+		return TitleHit::None;
+	int closeX = app.width - kTitleButtonWidth;
+	int maxX = closeX - kTitleButtonWidth;
+	int minX = maxX - kTitleButtonWidth;
+	if (x >= closeX)
+		return TitleHit::Close;
+	if (x >= maxX)
+		return TitleHit::Maximize;
+	if (x >= minX)
+		return TitleHit::Minimize;
+	return TitleHit::Move;
+}
+
 bool inCheckbox(const App& app, int x, int y) {
 	int boxX = app.width - 170;
-	int boxY = app.height - 40;
+	int boxY = contentHeight(app) - 40;
 	return x >= boxX && x < boxX + 160 && y >= boxY && y < boxY + 30;
 }
 
@@ -919,6 +990,31 @@ void pointerButton(void* data, wl_pointer*, unsigned int serial, unsigned int,
 			}
 			return;
 		}
+		TitleHit title = titleHit(app, app.pointerX, app.pointerY);
+		if (title != TitleHit::None) {
+			if (!pressed)
+				return;
+			switch (title) {
+			case TitleHit::Move:
+				xdg_toplevel_move(app.toplevel, app.seat, serial);
+				break;
+			case TitleHit::Minimize:
+				xdg_toplevel_set_minimized(app.toplevel);
+				break;
+			case TitleHit::Maximize:
+				if (app.maximized)
+					xdg_toplevel_unset_maximized(app.toplevel);
+				else
+					xdg_toplevel_set_maximized(app.toplevel);
+				break;
+			case TitleHit::Close:
+				app.running = false; // cleanup in main destroys the toplevel
+				break;
+			default:
+				break;
+			}
+			return;
+		}
 		if (app.contextMenu) {
 			bool inItem = app.pointerX >= app.menuX &&
 				app.pointerX < app.menuX + 100 &&
@@ -986,7 +1082,13 @@ void wmBasePing(void*, xdg_wm_base* base, unsigned int serial) {
 
 xdg_wm_base_listener wmBaseListener = { wmBasePing };
 
-void decorationConfigure(void*, zxdg_toplevel_decoration_v1*, unsigned int) {
+void decorationConfigure(void* data, zxdg_toplevel_decoration_v1*, unsigned int mode) {
+	App& app = *static_cast<App*>(data);
+	bool decorated = mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	if (app.serverDecorated != decorated) {
+		app.serverDecorated = decorated;
+		redraw(app);
+	}
 }
 
 zxdg_toplevel_decoration_v1_listener decorationListener = { decorationConfigure };
@@ -1000,11 +1102,21 @@ void xdgSurfaceConfigure(void* data, xdg_surface* surface, unsigned int serial) 
 
 xdg_surface_listener xdgSurfaceListener = { xdgSurfaceConfigure };
 
-void toplevelConfigure(void* data, xdg_toplevel*, int width, int height, wl_array*) {
+void toplevelConfigure(void* data, xdg_toplevel*, int width, int height, wl_array* states) {
 	App& app = *static_cast<App*>(data);
 	if (width > 100 && height > 100) {
 		app.width = width;
 		app.height = height;
+	}
+	app.maximized = false;
+	if (states) {
+		const char* data = static_cast<const char*>(states->data);
+		const unsigned int* state = reinterpret_cast<const unsigned int*>(data);
+		const unsigned int* end = reinterpret_cast<const unsigned int*>(data + states->size);
+		for (; state < end; ++state) {
+			if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED)
+				app.maximized = true;
+		}
 	}
 }
 
@@ -1064,7 +1176,7 @@ int main() {
 		app.decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
 			app.decorationManager, app.toplevel);
 		zxdg_toplevel_decoration_v1_add_listener(app.decoration,
-			&decorationListener, nullptr);
+			&decorationListener, &app);
 		zxdg_toplevel_decoration_v1_set_mode(app.decoration,
 			ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 	}
