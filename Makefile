@@ -1,5 +1,6 @@
 CC=g++
 CC_C=gcc
+AR=ar
 LIBS=-lgdi32 -lcomctl32
 
 ifeq ($(DEBUG),yes)
@@ -29,14 +30,19 @@ LINUX_EXEC=$(BINPATH)/waylandcalc
 LINUX_OBJPATH=$(OBJPATH)/linux
 LINUX_PROTO=$(shell pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 DECOR_PROTO=$(shell pkg-config --variable=pkgdatadir wayland-protocols)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
-PLASMA_PROTO=protocols/plasma-window-management.xml
+PLASMA_PROTO=wlgui/protocols/plasma-window-management.xml
 WAYLAND_CFLAGS=$(shell pkg-config --cflags wayland-client cairo xkbcommon)
 WAYLAND_LIBS=$(shell pkg-config --libs wayland-client cairo xkbcommon)
-LINUX_OBJ=$(LINUX_OBJPATH)/waylandmain.o \
-    $(LINUX_OBJPATH)/hexcalc.o \
-    $(LINUX_OBJPATH)/xdg-shell-protocol.o \
+WGUI_OBJ=$(LINUX_OBJPATH)/wlgui/wlgui.o \
+    $(LINUX_OBJPATH)/wlgui/input.o \
+    $(LINUX_OBJPATH)/wlgui/widgets.o
+WGUI_PROTO_OBJ=$(LINUX_OBJPATH)/xdg-shell-protocol.o \
     $(LINUX_OBJPATH)/xdg-decoration-protocol.o \
     $(LINUX_OBJPATH)/plasma-window-management-protocol.o
+WGUI_LIB=$(LINUX_OBJPATH)/libwlgui.a
+LINUX_OBJ=$(LINUX_OBJPATH)/waylandmain.o \
+    $(LINUX_OBJPATH)/hexcalc.o \
+    $(WGUI_LIB)
 
 INCLUDES=-I ./$(INCPATH)
 
@@ -66,7 +72,14 @@ $(LINUX_EXEC): $(LINUX_OBJ)
 $(LINUX_OBJPATH)/%.o: $(SRCPATH)/%.cpp $(INCPATH)/*.h
 	$(CC) $(CXXFLAGS) $(WAYLAND_CFLAGS) $(INCLUDES) -I $(LINUX_OBJPATH) -c $< -o $@
 
-$(LINUX_OBJPATH)/waylandmain.o: $(LINUX_OBJPATH)/xdg-shell-protocol.h $(LINUX_OBJPATH)/xdg-decoration-protocol.h $(LINUX_OBJPATH)/plasma-window-management-protocol.h
+$(LINUX_OBJPATH)/wlgui/%.o: $(SRCPATH)/wlgui/%.cpp $(SRCPATH)/wlgui/*.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CXXFLAGS) $(WAYLAND_CFLAGS) $(INCLUDES) -I $(LINUX_OBJPATH) -c $< -o $@
+
+$(WGUI_OBJ): $(LINUX_OBJPATH)/xdg-shell-protocol.h $(LINUX_OBJPATH)/xdg-decoration-protocol.h $(LINUX_OBJPATH)/plasma-window-management-protocol.h
+
+$(WGUI_LIB): $(WGUI_OBJ) $(WGUI_PROTO_OBJ)
+	$(AR) rcs $@ $^
 
 $(LINUX_OBJPATH)/xdg-shell-protocol.h: $(LINUX_PROTO)
 	@mkdir -p $(LINUX_OBJPATH)
