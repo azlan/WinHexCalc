@@ -4,9 +4,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
-#include <iostream>
-#include <string>
-#include <regex>
+#include <cstdint>
 
 // Error codes
 enum EXPR_EVAL_ERR {
@@ -18,14 +16,27 @@ enum EXPR_EVAL_ERR {
 
 class Evaluate{
 private:
+	struct Token {
+		enum Kind { END, VALUE, OP, LPAREN, RPAREN, INVALID } kind;
+		char op;
+		char* start;
+		char* end;
+		int64_t value;
+	};
+
 	EXPR_EVAL_ERR _err;
 	char* _err_pos;
 	int _paren_count;
-	int64_t ParseBitwise(char*& expr);
-	int64_t ParseSum(char*& expr);
-	int64_t ParseFactors(char*& expr);
-	int64_t ParseAtom(char* &expr);
-	int64_t ParseNumber(char* &expr);
+	char* _pos;
+	Token _cur;
+
+	static Token scanNumber(char* start);
+	void nextToken();
+	int64_t nud();
+	int64_t parseExpr(int minBp);
+	static int bindingPower(const Token& token);
+	int64_t apply(const Token& op, int64_t lhs, int64_t rhs);
+	void setError(EXPR_EVAL_ERR err, char* pos);
 
 public:
 
@@ -36,7 +47,7 @@ public:
 	}
 	char* GetErrPos() {
 		return _err_pos;
-	}	
+	}
 
 
 
