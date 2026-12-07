@@ -5,6 +5,7 @@
 #include <wayland-client.h>
 #include "xdg-shell-protocol.h"
 #include "xdg-decoration-protocol.h"
+#include "plasma-window-management-protocol.h"
 
 #include <cairo.h>
 #include <xkbcommon/xkbcommon.h>
@@ -27,6 +28,7 @@ namespace {
 const int kWindowWidth = 630;
 const int kWindowHeight = 400;
 const int kMaxInput = 200;
+const unsigned int kPlasmaStateKeepAbove = 0x10;
 
 // Symbols come from the compositor keymap via libxkbcommon, so layout,
 // shift level and caps lock all work; the table below is only a fallback.
@@ -49,6 +51,10 @@ struct App {
 	xdg_wm_base* wmBase = nullptr;
 	zxdg_decoration_manager_v1* decorationManager = nullptr;
 	zxdg_toplevel_decoration_v1* decoration = nullptr;
+	org_kde_plasma_window_management* plasmaManager = nullptr;
+	org_kde_plasma_window* plasmaWindow = nullptr;
+	std::string lastWindowUuid;
+	bool captureWindowUuid = false;
 	wl_surface* surface = nullptr;
 	xdg_surface* xdgSurface = nullptr;
 	xdg_toplevel* toplevel = nullptr;
@@ -354,6 +360,15 @@ bool inCheckbox(const App& app, int x, int y) {
 	return x >= boxX && x < boxX + 160 && y >= boxY && y < boxY + 30;
 }
 
+// KWin keeps xdg_toplevel stacking decisions to itself; its Plasma window
+// management protocol exposes the "keep above" state for our own window.
+void applyAlwaysOnTop(App& app) {
+	if (!app.plasmaWindow)
+		return;
+	org_kde_plasma_window_set_state(app.plasmaWindow, kPlasmaStateKeepAbove,
+		app.alwaysOnTop ? kPlasmaStateKeepAbove : 0);
+}
+
 void registryGlobal(void* data, wl_registry* registry, unsigned int name,
 	const char* interface, unsigned int version) {
 	App& app = *static_cast<App*>(data);
@@ -373,6 +388,10 @@ void registryGlobal(void* data, wl_registry* registry, unsigned int name,
 		app.decorationManager = static_cast<zxdg_decoration_manager_v1*>(wl_registry_bind(
 			registry, name, &zxdg_decoration_manager_v1_interface,
 			version > 2 ? 2 : version));
+	} else if (std::strcmp(interface, "org_kde_plasma_window_management") == 0) {
+		app.plasmaManager = static_cast<org_kde_plasma_window_management*>(wl_registry_bind(
+			registry, name, &org_kde_plasma_window_management_interface,
+			version > 21 ? 21 : version));
 	}
 }
 
@@ -380,6 +399,33 @@ void registryGlobalRemove(void*, wl_registry*, unsigned int) {
 }
 
 wl_registry_listener registryListener = { registryGlobal, registryGlobalRemove };
+
+void plasmaShowDesktopChanged(void*, org_kde_plasma_window_management*, unsigned int) {
+}
+
+void plasmaWindow(void*, org_kde_plasma_window_management*, unsigned int) {
+}
+
+void plasmaStackingOrder(void*, org_kde_plasma_window_management*, wl_array*) {
+}
+
+void plasmaStackingOrderUuid(void*, org_kde_plasma_window_management*, const char*) {
+}
+
+void plasmaWindowWithUuid(void* data, org_kde_plasma_window_management*,
+	unsigned int, const char* uuid) {
+	App& app = *static_cast<App*>(data);
+	if (app.captureWindowUuid && uuid)
+		app.lastWindowUuid = uuid;
+}
+
+void plasmaStackingOrder2(void*, org_kde_plasma_window_management*) {
+}
+
+org_kde_plasma_window_management_listener plasmaManagerListener = {
+	plasmaShowDesktopChanged, plasmaWindow, plasmaStackingOrder,
+	plasmaStackingOrderUuid, plasmaWindowWithUuid, plasmaStackingOrder2
+};
 
 extern wl_keyboard_listener keyboardListener;
 extern wl_pointer_listener pointerListener;
@@ -513,6 +559,7 @@ void pointerButton(void* data, wl_pointer*, unsigned int, unsigned int,
 		return;
 	if (inCheckbox(app, app.pointerX, app.pointerY)) {
 		app.alwaysOnTop = !app.alwaysOnTop;
+		applyAlwaysOnTop(app);
 		redraw(app);
 	}
 }
@@ -614,7 +661,10 @@ int main() {
 	}
 
 	wl_seat_add_listener(app.seat, &seatListener, &app);
-	wl_display_roundtrip(app.display); // deliver seat capabilities
+	if (app.plasmaManager)
+		org_kde_plasma_window_management_add_listener(app.plasmaManager,
+			&plasmaManagerListener, &app);
+	wl_display_roundtrip(app.display); // deliver seat capabilities and existing windows
 
 	xdg_wm_base_add_listener(app.wmBase, &wmBaseListener, nullptr);
 
@@ -632,8 +682,14 @@ int main() {
 			ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 	}
 	xdg_toplevel_set_title(app.toplevel, "WinHexCalc (Wayland)");
+	app.captureWindowUuid = true;
 	wl_surface_commit(app.surface);
 	wl_display_roundtrip(app.display);
+	app.captureWindowUuid = false;
+	if (app.plasmaManager && !app.lastWindowUuid.empty()) {
+		app.plasmaWindow = org_kde_plasma_window_management_get_window_by_uuid(
+			app.plasmaManager, app.lastWindowUuid.c_str());
+	}
 
 	updateOutput(app);
 	redraw(app);
@@ -643,6 +699,10 @@ int main() {
 	while (app.running && wl_display_dispatch(app.display) != -1) {
 	}
 
+	if (app.plasmaWindow)
+		org_kde_plasma_window_destroy(app.plasmaWindow);
+	if (app.plasmaManager)
+		org_kde_plasma_window_management_destroy(app.plasmaManager);
 	if (app.decoration)
 		zxdg_toplevel_decoration_v1_destroy(app.decoration);
 	if (app.decorationManager)
