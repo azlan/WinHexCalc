@@ -35,6 +35,11 @@ const unsigned int kPlasmaStateKeepAbove = 0x10;
 // shift level and caps lock all work; the table below is only a fallback.
 const unsigned int kXkbKeyBackSpace = XKB_KEY_BackSpace;
 
+struct Output {
+	wl_output* output = nullptr;
+	int scale = 1;
+};
+
 struct Buffer {
 	wl_buffer* buffer = nullptr;
 	void* data = nullptr;
@@ -70,6 +75,9 @@ struct App {
 
 	int width = kWindowWidth;
 	int height = kWindowHeight;
+	int scale = 1;
+	wl_output* currentOutput = nullptr;
+	std::deque<Output> outputs;
 	bool running = true;
 	bool shift = false;
 	bool alwaysOnTop = false;
@@ -319,7 +327,9 @@ void updateOutput(App& app) {
 }
 
 Buffer* acquireBuffer(App& app) {
-	size_t size = static_cast<size_t>(app.width) * app.height * 4;
+	int pixelWidth = app.width * app.scale;
+	int pixelHeight = app.height * app.scale;
+	size_t size = static_cast<size_t>(pixelWidth) * pixelHeight * 4;
 	for (Buffer& buffer : app.buffers) {
 		if (!buffer.busy && buffer.size == size)
 			return &buffer;
@@ -346,8 +356,8 @@ Buffer* acquireBuffer(App& app) {
 	}
 
 	wl_shm_pool* pool = wl_shm_create_pool(app.shm, fd, static_cast<int32_t>(size));
-	wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, app.width, app.height,
-		app.width * 4, WL_SHM_FORMAT_ARGB8888);
+	wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, pixelWidth, pixelHeight,
+		pixelWidth * 4, WL_SHM_FORMAT_ARGB8888);
 	wl_shm_pool_destroy(pool);
 
 	app.buffers.push_back({ buffer, data, size, fd, false });
@@ -364,10 +374,13 @@ void releaseBuffer(void* data, wl_buffer*) {
 wl_buffer_listener bufferListener = { releaseBuffer };
 
 void drawFrame(App& app, Buffer& target) {
+	int pixelWidth = app.width * app.scale;
+	int pixelHeight = app.height * app.scale;
 	cairo_surface_t* surface = cairo_image_surface_create_for_data(
 		static_cast<unsigned char*>(target.data), CAIRO_FORMAT_ARGB32,
-		app.width, app.height, app.width * 4);
+		pixelWidth, pixelHeight, pixelWidth * 4);
 	cairo_t* cr = cairo_create(surface);
+	cairo_scale(cr, app.scale, app.scale);
 
 	cairo_set_source_rgb(cr, 1, 1, 1);
 	cairo_paint(cr);
@@ -463,11 +476,85 @@ void redraw(App& app) {
 		return;
 
 	drawFrame(app, *buffer);
+	wl_surface_set_buffer_scale(app.surface, app.scale);
 	wl_surface_attach(app.surface, buffer->buffer, 0, 0);
 	wl_surface_damage(app.surface, 0, 0, app.width, app.height);
 	wl_surface_commit(app.surface);
 	buffer->busy = true;
 }
+
+void outputGeometry(void*, wl_output*, int, int, int, int, int,
+	const char*, const char*, int) {
+}
+
+void outputMode(void*, wl_output*, unsigned int, int, int, int) {
+}
+
+void outputDone(void*, wl_output*) {
+}
+
+void outputScale(void* data, wl_output* output, int factor) {
+	App& app = *static_cast<App*>(data);
+	for (Output& entry : app.outputs) {
+		if (entry.output == output)
+			entry.scale = factor;
+	}
+
+	int chosen = 1;
+	if (app.currentOutput) {
+		for (const Output& entry : app.outputs) {
+			if (entry.output == app.currentOutput)
+				chosen = entry.scale;
+		}
+	} else {
+		for (const Output& entry : app.outputs)
+			chosen = std::max(chosen, entry.scale);
+	}
+	if (chosen > 0 && app.scale != chosen) {
+		app.scale = chosen;
+		redraw(app);
+	}
+}
+
+void outputName(void*, wl_output*, const char*) {
+}
+
+void outputDescription(void*, wl_output*, const char*) {
+}
+
+wl_output_listener outputListener = {
+	outputGeometry, outputMode, outputDone, outputScale, outputName, outputDescription
+};
+
+void surfaceEnter(void* data, wl_surface*, wl_output* output) {
+	App& app = *static_cast<App*>(data);
+	app.currentOutput = output;
+	for (const Output& entry : app.outputs) {
+		if (entry.output == output && entry.scale > 0 && app.scale != entry.scale) {
+			app.scale = entry.scale;
+			redraw(app);
+		}
+	}
+}
+
+void surfaceLeave(void* data, wl_surface*, wl_output*) {
+	static_cast<App*>(data)->currentOutput = nullptr;
+}
+
+void surfacePreferredScale(void* data, wl_surface*, int factor) {
+	App& app = *static_cast<App*>(data);
+	if (factor > 0 && app.scale != factor) {
+		app.scale = factor;
+		redraw(app);
+	}
+}
+
+void surfacePreferredTransform(void*, wl_surface*, unsigned int) {
+}
+
+wl_surface_listener surfaceListener = {
+	surfaceEnter, surfaceLeave, surfacePreferredScale, surfacePreferredTransform
+};
 
 bool inCheckbox(const App& app, int x, int y) {
 	int boxX = app.width - 170;
@@ -592,6 +679,11 @@ void registryGlobal(void* data, wl_registry* registry, unsigned int name,
 		app.dataManager = static_cast<wl_data_device_manager*>(wl_registry_bind(
 			registry, name, &wl_data_device_manager_interface,
 			version > 3 ? 3 : version));
+	} else if (std::strcmp(interface, "wl_output") == 0) {
+		wl_output* output = static_cast<wl_output*>(wl_registry_bind(
+			registry, name, &wl_output_interface, version > 4 ? 4 : version));
+		app.outputs.push_back({ output, 1 });
+		wl_output_add_listener(output, &outputListener, &app);
 	}
 }
 
@@ -957,6 +1049,7 @@ int main() {
 	xdg_wm_base_add_listener(app.wmBase, &wmBaseListener, nullptr);
 
 	app.surface = wl_compositor_create_surface(app.compositor);
+	wl_surface_add_listener(app.surface, &surfaceListener, &app);
 	app.xdgSurface = xdg_wm_base_get_xdg_surface(app.wmBase, app.surface);
 	xdg_surface_add_listener(app.xdgSurface, &xdgSurfaceListener, &app);
 	app.toplevel = xdg_surface_get_toplevel(app.xdgSurface);
@@ -1003,6 +1096,8 @@ int main() {
 	if (app.pointer)
 		wl_pointer_destroy(app.pointer);
 	wl_seat_destroy(app.seat);
+	for (Output& entry : app.outputs)
+		wl_output_destroy(entry.output);
 	wl_registry_destroy(app.registry);
 	for (Buffer& buffer : app.buffers) {
 		wl_buffer_destroy(buffer.buffer);
