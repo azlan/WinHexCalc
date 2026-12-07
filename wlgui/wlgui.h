@@ -147,9 +147,16 @@ const char* wgui_text_edit_get_text(const wgui_text_edit* edit);
 void wgui_text_edit_set_max_length(wgui_text_edit* edit, size_t max_length);
 void wgui_text_edit_set_read_only(wgui_text_edit* edit, bool read_only);
 
+typedef struct wgui_combo wgui_combo;
+wgui_combo* wgui_combo_create(int selected);
+void wgui_combo_destroy(wgui_combo* combo);
+int wgui_combo_selected(const wgui_combo* combo);
+
 void wgui_label(wgui_ui* ui, wgui_rect rect, const char* text);
 bool wgui_button(wgui_ui* ui, wgui_rect rect, const char* label);
 bool wgui_checkbox(wgui_ui* ui, wgui_rect rect, const char* label, bool* checked);
+bool wgui_dropdown(wgui_ui* ui, wgui_rect rect, const char* const* items,
+	int item_count, wgui_combo* combo);
 bool wgui_text_input(wgui_ui* ui, wgui_rect rect, wgui_text_edit* edit);
 void wgui_text_view(wgui_ui* ui, wgui_rect rect, wgui_text_edit* view);
 void wgui_title_bar(wgui_ui* ui, wgui_window* window, wgui_rect rect,

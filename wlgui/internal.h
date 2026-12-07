@@ -116,6 +116,11 @@ struct wgui_popup_item {
 	std::function<void()> action;
 };
 
+struct wgui_combo {
+	int selected = 0;
+	bool changed = false;
+};
+
 struct wgui_ui_event {
 	enum Type { Key, Motion, Button } type = Key;
 	wgui_key_event key = {};

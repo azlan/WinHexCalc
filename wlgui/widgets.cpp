@@ -201,19 +201,34 @@ void drawPopup(wgui_ui* ui) {
 	cairo_t* cr = ui->cr;
 	setFont(cr);
 	cairo_set_line_width(cr, 1);
+
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_rectangle(cr, ui->popupX + 0.5, ui->popupY + 0.5,
+		ui->popupWidth - 1, ui->popupHeight - 1);
+	cairo_fill(cr);
+
+	if (ui->popupHover >= 0) {
+		cairo_set_source_rgb(cr, 0.86, 0.91, 0.98);
+		cairo_rectangle(cr, ui->popupX + 1,
+			ui->popupY + ui->popupHover * kPopupItemHeight + 1,
+			ui->popupWidth - 2, kPopupItemHeight - 2);
+		cairo_fill(cr);
+	}
+
+	cairo_set_source_rgb(cr, 0, 0, 0);
+	for (size_t i = 1; i < ui->popupItems.size(); ++i) {
+		double y = ui->popupY + static_cast<int>(i) * kPopupItemHeight + 0.5;
+		cairo_move_to(cr, ui->popupX + 0.5, y);
+		cairo_line_to(cr, ui->popupX + ui->popupWidth - 0.5, y);
+		cairo_stroke(cr);
+	}
+	cairo_rectangle(cr, ui->popupX + 0.5, ui->popupY + 0.5,
+		ui->popupWidth - 1, ui->popupHeight - 1);
+	cairo_stroke(cr);
+
 	for (size_t i = 0; i < ui->popupItems.size(); ++i) {
 		int y = ui->popupY + static_cast<int>(i) * kPopupItemHeight;
-		cairo_rectangle(cr, ui->popupX + 0.5, y + 0.5,
-			ui->popupWidth - 1, kPopupItemHeight - 1);
-		if (static_cast<int>(i) == ui->popupHover)
-			cairo_set_source_rgb(cr, 0.86, 0.91, 0.98);
-		else
-			cairo_set_source_rgb(cr, 1, 1, 1);
-		cairo_fill_preserve(cr);
-		cairo_set_source_rgb(cr, 0, 0, 0);
-		cairo_stroke(cr);
-		cairo_move_to(cr, ui->popupX + 10,
-			y + kPopupItemHeight - 9);
+		cairo_move_to(cr, ui->popupX + 10, y + kPopupItemHeight - 9);
 		cairo_show_text(cr, ui->popupItems[i].label.c_str());
 	}
 }
@@ -621,6 +636,20 @@ void wgui_text_edit_set_read_only(wgui_text_edit* edit, bool read_only) {
 		edit->readOnly = read_only;
 }
 
+wgui_combo* wgui_combo_create(int selected) {
+	wgui_combo* combo = new wgui_combo();
+	combo->selected = selected > 0 ? selected : 0;
+	return combo;
+}
+
+void wgui_combo_destroy(wgui_combo* combo) {
+	delete combo;
+}
+
+int wgui_combo_selected(const wgui_combo* combo) {
+	return combo ? combo->selected : 0;
+}
+
 void wgui_label(wgui_ui* ui, wgui_rect rect, const char* text) {
 	if (!ui || !ui->cr || !text)
 		return;
@@ -692,6 +721,56 @@ bool wgui_checkbox(wgui_ui* ui, wgui_rect rect, const char* label,
 		cairo_show_text(ui->cr, label);
 	}
 	return toggled;
+}
+
+bool wgui_dropdown(wgui_ui* ui, wgui_rect rect, const char* const* items,
+	int item_count, wgui_combo* combo) {
+	if (!ui || !ui->cr || !items || item_count <= 0 || !combo)
+		return false;
+	if (combo->selected < 0 || combo->selected >= item_count)
+		combo->selected = 0;
+
+	for (wgui_ui_event& event : ui->events) {
+		if (event.consumed || event.type != wgui_ui_event::Button)
+			continue;
+		if (event.pointer.button == WGUI_MOUSE_LEFT &&
+			event.pointer.pressed &&
+			inside(rect, event.pointer.x, event.pointer.y)) {
+			std::vector<wgui_popup_item> popup;
+			for (int i = 0; i < item_count; ++i) {
+				popup.push_back({ items[i], [combo, i]() {
+					combo->selected = i;
+					combo->changed = true;
+				} });
+			}
+			openPopup(ui, rect.x, rect.y + rect.height, std::move(popup));
+			event.consumed = true;
+		}
+	}
+
+	cairo_t* cr = ui->cr;
+	setFont(cr);
+	cairo_set_line_width(cr, 1);
+	cairo_set_source_rgb(cr, 0, 0, 0);
+	cairo_rectangle(cr, rect.x + 0.5, rect.y + 0.5, rect.width - 1,
+		rect.height - 1);
+	cairo_stroke(cr);
+
+	const char* label = items[combo->selected];
+	cairo_move_to(cr, rect.x + 6, rect.y + rect.height - 9);
+	cairo_show_text(cr, label);
+
+	int cx = rect.x + rect.width - 12;
+	int cy = rect.y + rect.height / 2;
+	cairo_move_to(cr, cx - 4, cy - 2);
+	cairo_line_to(cr, cx + 4, cy - 2);
+	cairo_line_to(cr, cx, cy + 3);
+	cairo_close_path(cr);
+	cairo_fill(cr);
+
+	bool changed = combo->changed;
+	combo->changed = false;
+	return changed;
 }
 
 bool wgui_text_input(wgui_ui* ui, wgui_rect rect, wgui_text_edit* edit) {
