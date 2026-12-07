@@ -30,6 +30,10 @@ const int kWindowWidth = 630;
 const int kWindowHeight = 400;
 const int kMaxInput = 200;
 const unsigned int kPlasmaStateKeepAbove = 0x10;
+const int kOutputTextX = 16;
+const int kOutputFirstBaseline = 70;
+const int kOutputRowHeight = 20;
+const int kOutputFontSize = 14;
 
 // Symbols come from the compositor keymap via libxkbcommon, so layout,
 // shift level and caps lock all work; the table below is only a fallback.
@@ -215,12 +219,13 @@ size_t nextCodepoint(const std::string& text, size_t pos) {
 void setFont(cairo_t* cr) {
 	cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL,
 		CAIRO_FONT_WEIGHT_NORMAL);
-	cairo_set_font_size(cr, 14);
+	cairo_set_font_size(cr, kOutputFontSize);
 }
 
 // Map a surface-local point in the output box to a byte offset in app.output.
 size_t outputIndexAt(const App& app, int x, int y) {
-	int row = (y - 70) / 20;
+	// Glyphs sit above the baseline; row 0 occupies roughly y = 56..70.
+	int row = (y - (kOutputFirstBaseline - kOutputFontSize)) / kOutputRowHeight;
 	if (row < 0)
 		row = 0;
 
@@ -239,7 +244,7 @@ size_t outputIndexAt(const App& app, int x, int y) {
 	cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cairo_t* cr = cairo_create(surface);
 	setFont(cr);
-	double target = x - 16;
+	double target = x - kOutputTextX;
 	size_t best = lineStart;
 	double bestDistance = target < 0 ? -target : target;
 	for (size_t i = 0; i <= line.size(); ++i) {
@@ -425,12 +430,13 @@ void drawFrame(App& app, Buffer& target) {
 			cairo_text_extents(cr, app.output.substr(from, to - from).c_str(),
 				&selectedExtents);
 			cairo_set_source_rgb(cr, 0.72, 0.85, 1.0);
-			cairo_rectangle(cr, 16 + prefixExtents.x_advance, 70 + row * 20 - 14,
-				selectedExtents.x_advance, 18);
+			cairo_rectangle(cr, kOutputTextX + prefixExtents.x_advance,
+				kOutputFirstBaseline + row * kOutputRowHeight - kOutputFontSize,
+				selectedExtents.x_advance, kOutputRowHeight - 2);
 			cairo_fill(cr);
 			cairo_set_source_rgb(cr, 0, 0, 0);
 		}
-		cairo_move_to(cr, 16, 70 + row * 20);
+		cairo_move_to(cr, kOutputTextX, kOutputFirstBaseline + row * kOutputRowHeight);
 		cairo_show_text(cr, text.c_str());
 		++row;
 		if (!next)
