@@ -44,3 +44,4 @@ _ReSharper*/
 3rdparty/_lib/*
 builds
 /*.opendb
+/waylandcalc

@@ -1,4 +1,5 @@
 CC=g++
+CC_C=gcc
 LIBS=-lgdi32 -lcomctl32
 
 ifeq ($(DEBUG),yes)
@@ -24,6 +25,15 @@ OBJ=$(OBJPATH)/winmain.o \
     $(OBJPATH)/test.o
 EXEC=$(BINPATH)/hexcalc.exe
 
+LINUX_EXEC=$(BINPATH)/waylandcalc
+LINUX_OBJPATH=$(OBJPATH)/linux
+LINUX_PROTO=$(shell pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
+WAYLAND_CFLAGS=$(shell pkg-config --cflags wayland-client cairo xkbcommon)
+WAYLAND_LIBS=$(shell pkg-config --libs wayland-client cairo xkbcommon)
+LINUX_OBJ=$(LINUX_OBJPATH)/waylandmain.o \
+    $(LINUX_OBJPATH)/hexcalc.o \
+    $(LINUX_OBJPATH)/xdg-shell-protocol.o
+
 INCLUDES=-I ./$(INCPATH)
 
 default: OBJPATH $(EXEC)
@@ -37,10 +47,36 @@ $(EXEC): $(OBJ)
 $(OBJPATH)/%.o: $(SRCPATH)/%.cpp $(INCPATH)/*.h
 	$(CC) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
-.PHONY: clean cleanall
+.PHONY: linux wayland clean cleanall
+
+linux: $(LINUX_OBJPATH) $(LINUX_OBJ) $(LINUX_EXEC)
+
+wayland: linux
+
+$(LINUX_OBJPATH):
+	@mkdir -p $(LINUX_OBJPATH)
+
+$(LINUX_EXEC): $(LINUX_OBJ)
+	$(CC) -o $@ $^ $(WAYLAND_LIBS)
+
+$(LINUX_OBJPATH)/%.o: $(SRCPATH)/%.cpp $(INCPATH)/*.h
+	$(CC) $(CXXFLAGS) $(WAYLAND_CFLAGS) $(INCLUDES) -I $(LINUX_OBJPATH) -c $< -o $@
+
+$(LINUX_OBJPATH)/waylandmain.o: $(LINUX_OBJPATH)/xdg-shell-protocol.h
+
+$(LINUX_OBJPATH)/xdg-shell-protocol.h: $(LINUX_PROTO)
+	@mkdir -p $(LINUX_OBJPATH)
+	wayland-scanner client-header $(LINUX_PROTO) $@
+
+$(LINUX_OBJPATH)/xdg-shell-protocol.c: $(LINUX_PROTO)
+	@mkdir -p $(LINUX_OBJPATH)
+	wayland-scanner public-code $(LINUX_PROTO) $@
+
+$(LINUX_OBJPATH)/xdg-shell-protocol.o: $(LINUX_OBJPATH)/xdg-shell-protocol.c
+	$(CC_C) -Wall -Os $(WAYLAND_CFLAGS) -c $< -o $@
 
 clean:
 	rm -rf $(OBJPATH)
 
 cleanall: clean
-	rm -rf $(EXEC)
+	rm -rf $(EXEC) $(LINUX_EXEC)

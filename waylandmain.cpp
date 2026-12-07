@@ -1,0 +1,629 @@
+// WinHexCalc - alternative Linux UI using Wayland.
+// Wayland has no widgets, so the controls are drawn by hand into a shared-memory
+// buffer with Cairo and driven by wl_keyboard / wl_pointer events.
+
+#include <wayland-client.h>
+#include "xdg-shell-protocol.h"
+
+#include <cairo.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <string>
+
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include "hexcalc.h"
+
+namespace {
+
+const int kWindowWidth = 630;
+const int kWindowHeight = 400;
+const int kMaxInput = 200;
+
+// Symbols come from the compositor keymap via libxkbcommon, so layout,
+// shift level and caps lock all work; the table below is only a fallback.
+const unsigned int kXkbKeyBackSpace = XKB_KEY_BackSpace;
+
+struct Buffer {
+	wl_buffer* buffer = nullptr;
+	void* data = nullptr;
+	size_t size = 0;
+	int fd = -1;
+	bool busy = false;
+};
+
+struct App {
+	wl_display* display = nullptr;
+	wl_registry* registry = nullptr;
+	wl_compositor* compositor = nullptr;
+	wl_shm* shm = nullptr;
+	wl_seat* seat = nullptr;
+	xdg_wm_base* wmBase = nullptr;
+	wl_surface* surface = nullptr;
+	xdg_surface* xdgSurface = nullptr;
+	xdg_toplevel* toplevel = nullptr;
+	wl_keyboard* keyboard = nullptr;
+	wl_pointer* pointer = nullptr;
+
+	int width = kWindowWidth;
+	int height = kWindowHeight;
+	bool running = true;
+	bool shift = false;
+	bool alwaysOnTop = false;
+	int pointerX = 0;
+	int pointerY = 0;
+	std::string input;
+	std::string output;
+	// deque keeps element addresses stable for wl_buffer user data.
+	std::deque<Buffer> buffers;
+
+	xkb_context* xkbContext = nullptr;
+	xkb_keymap* xkbKeymap = nullptr;
+	xkb_state* xkbState = nullptr;
+};
+
+extern wl_buffer_listener bufferListener;
+
+void initXkb(App& app, const std::string& keymap) {
+	xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	xkb_keymap* compiled = context
+		? xkb_keymap_new_from_string(context, keymap.c_str(),
+			XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS)
+		: nullptr;
+	xkb_state* state = compiled ? xkb_state_new(compiled) : nullptr;
+	if (!state) {
+		if (compiled)
+			xkb_keymap_unref(compiled);
+		if (context)
+			xkb_context_unref(context);
+		return;
+	}
+
+	app.xkbContext = context;
+	app.xkbKeymap = compiled;
+	app.xkbState = state;
+}
+
+// Fallback for keymaps that cannot be compiled: US layout, evdev keycodes + 8.
+char keyToChar(unsigned int code, bool shift) {
+	switch (code) {
+	case 2:  return shift ? '!' : '1';
+	case 3:  return shift ? '@' : '2';
+	case 4:  return shift ? '#' : '3';
+	case 5:  return shift ? '$' : '4';
+	case 6:  return shift ? '%' : '5';
+	case 7:  return shift ? '^' : '6';
+	case 8:  return shift ? '&' : '7';
+	case 9:  return shift ? '*' : '8';
+	case 10: return shift ? '(' : '9';
+	case 11: return shift ? ')' : '0';
+	case 12: return shift ? '_' : '-';
+	case 13: return shift ? '+' : '=';
+	case 16: return shift ? 'Q' : 'q';
+	case 17: return shift ? 'W' : 'w';
+	case 18: return shift ? 'E' : 'e';
+	case 19: return shift ? 'R' : 'r';
+	case 20: return shift ? 'T' : 't';
+	case 21: return shift ? 'Y' : 'y';
+	case 22: return shift ? 'U' : 'u';
+	case 23: return shift ? 'I' : 'i';
+	case 24: return shift ? 'O' : 'o';
+	case 25: return shift ? 'P' : 'p';
+	case 26: return shift ? '{' : '[';
+	case 27: return shift ? '}' : ']';
+	case 30: return shift ? 'A' : 'a';
+	case 31: return shift ? 'S' : 's';
+	case 32: return shift ? 'D' : 'd';
+	case 33: return shift ? 'F' : 'f';
+	case 34: return shift ? 'G' : 'g';
+	case 35: return shift ? 'H' : 'h';
+	case 36: return shift ? 'J' : 'j';
+	case 37: return shift ? 'K' : 'k';
+	case 38: return shift ? 'L' : 'l';
+	case 39: return shift ? ':' : ';';
+	case 40: return shift ? '"' : '\'';
+	case 41: return shift ? '~' : '`';
+	case 43: return shift ? '|' : '\\';
+	case 44: return shift ? 'Z' : 'z';
+	case 45: return shift ? 'X' : 'x';
+	case 46: return shift ? 'C' : 'c';
+	case 47: return shift ? 'V' : 'v';
+	case 48: return shift ? 'B' : 'b';
+	case 49: return shift ? 'N' : 'n';
+	case 50: return shift ? 'M' : 'm';
+	case 51: return shift ? '<' : ',';
+	case 52: return shift ? '>' : '.';
+	case 53: return shift ? '?' : '/';
+	case 57: return ' ';
+	}
+	return 0;
+}
+
+void binaryString(unsigned int value, char out[36]) {
+	int i = 0;
+	for (int bit = 31; bit >= 0; --bit) {
+		if (bit != 31 && (31 - bit) % 8 == 0)
+			out[i++] = '-';
+		out[i++] = ((value >> bit) & 1) ? '1' : '0';
+	}
+	out[i] = '\0';
+}
+
+void updateOutput(App& app) {
+	if (app.input.empty()) {
+		app.output.clear();
+		return;
+	}
+
+	char expr[256];
+	std::snprintf(expr, sizeof(expr), "%s", app.input.c_str());
+
+	Evaluate eval;
+	int64_t result = eval.Eval(expr);
+	if (eval.GetErr() != EEE_NO_ERROR) {
+		static const char* errors[] = {
+			"no error", "parentheses don't match", "invalid character", "division by zero"
+		};
+		char* pos = eval.GetErrPos();
+		std::snprintf(expr, sizeof(expr), "  Error: %s at %s",
+			errors[eval.GetErr()], pos ? pos : "");
+		app.output = expr;
+		return;
+	}
+
+	char binaryHigh[36];
+	char binaryLow[36];
+	binaryString(static_cast<unsigned int>(result >> 32), binaryHigh);
+	binaryString(static_cast<unsigned int>(result & 0xffffffffull), binaryLow);
+
+	char text[9] = {};
+	std::memcpy(text, &result, 8);
+	for (int i = 0; i < 8; ++i) {
+		unsigned char c = static_cast<unsigned char>(text[i]);
+		if (!std::isprint(c))
+			text[i] = '.';
+	}
+
+	char lines[1024];
+	std::snprintf(lines, sizeof(lines),
+		" Signed  : %lld\n"
+		"\n"
+		" Unsigned: %llu\n"
+		"\n"
+		" Hex     : 0x%016llX\n"
+		"\n"
+		" Binary  : %s\n"
+		"           %s\n"
+		"\n"
+		" String  : %s",
+		static_cast<long long>(result),
+		static_cast<unsigned long long>(result),
+		static_cast<unsigned long long>(result),
+		binaryHigh, binaryLow, text);
+	app.output = lines;
+}
+
+Buffer* acquireBuffer(App& app) {
+	size_t size = static_cast<size_t>(app.width) * app.height * 4;
+	for (Buffer& buffer : app.buffers) {
+		if (!buffer.busy && buffer.size == size)
+			return &buffer;
+	}
+
+	char path[] = "/tmp/waylandcalc-XXXXXX";
+	int fd = mkstemp(path);
+	if (fd < 0) {
+		std::perror("mkstemp");
+		return nullptr;
+	}
+	unlink(path);
+	if (ftruncate(fd, static_cast<off_t>(size)) != 0) {
+		std::perror("ftruncate");
+		close(fd);
+		return nullptr;
+	}
+
+	void* data = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (data == MAP_FAILED) {
+		std::perror("mmap");
+		close(fd);
+		return nullptr;
+	}
+
+	wl_shm_pool* pool = wl_shm_create_pool(app.shm, fd, static_cast<int32_t>(size));
+	wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, app.width, app.height,
+		app.width * 4, WL_SHM_FORMAT_ARGB8888);
+	wl_shm_pool_destroy(pool);
+
+	app.buffers.push_back({ buffer, data, size, fd, false });
+	Buffer* result = &app.buffers.back();
+	wl_buffer_add_listener(buffer, &bufferListener, result);
+	return result;
+}
+
+void releaseBuffer(void* data, wl_buffer*) {
+	Buffer& buffer = *static_cast<Buffer*>(data);
+	buffer.busy = false;
+}
+
+wl_buffer_listener bufferListener = { releaseBuffer };
+
+void drawFrame(App& app, Buffer& target) {
+	cairo_surface_t* surface = cairo_image_surface_create_for_data(
+		static_cast<unsigned char*>(target.data), CAIRO_FORMAT_ARGB32,
+		app.width, app.height, app.width * 4);
+	cairo_t* cr = cairo_create(surface);
+
+	cairo_set_source_rgb(cr, 1, 1, 1);
+	cairo_paint(cr);
+	cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL,
+		CAIRO_FONT_WEIGHT_NORMAL);
+	cairo_set_font_size(cr, 14);
+	cairo_set_source_rgb(cr, 0, 0, 0);
+	cairo_set_line_width(cr, 1);
+
+	// Input edit box.
+	cairo_rectangle(cr, 10.5, 10.5, app.width - 20.0, 29.0);
+	cairo_stroke(cr);
+	cairo_move_to(cr, 16, 30);
+	cairo_show_text(cr, app.input.c_str());
+	cairo_text_extents_t extents;
+	cairo_text_extents(cr, app.input.c_str(), &extents);
+	cairo_move_to(cr, 16 + extents.x_advance, 15);
+	cairo_line_to(cr, 16 + extents.x_advance, 35);
+	cairo_stroke(cr);
+
+	// Multiline output box.
+	cairo_rectangle(cr, 10.5, 50.5, app.width - 20.0, app.height - 100.0);
+	cairo_stroke(cr);
+	cairo_save(cr);
+	cairo_rectangle(cr, 12, 52, app.width - 24, app.height - 104);
+	cairo_clip(cr);
+	const char* line = app.output.c_str();
+	int row = 0;
+	while (*line && row < 40) {
+		const char* next = std::strchr(line, '\n');
+		std::string text = next ? std::string(line, next - line) : std::string(line);
+		cairo_move_to(cr, 16, 70 + row * 20);
+		cairo_show_text(cr, text.c_str());
+		++row;
+		if (!next)
+			break;
+		line = next + 1;
+	}
+	cairo_restore(cr);
+
+	// "Always on Top" checkbox (visual state; see note in main()).
+	int boxX = app.width - 170;
+	int boxY = app.height - 40;
+	cairo_rectangle(cr, boxX + 0.5, boxY + 8.5, 15, 15);
+	cairo_stroke(cr);
+	if (app.alwaysOnTop) {
+		cairo_move_to(cr, boxX + 3, boxY + 16);
+		cairo_line_to(cr, boxX + 7, boxY + 20);
+		cairo_line_to(cr, boxX + 14, boxY + 11);
+		cairo_stroke(cr);
+	}
+	cairo_move_to(cr, boxX + 22, boxY + 21);
+	cairo_show_text(cr, "Always on Top");
+
+	cairo_surface_flush(surface);
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+}
+
+void redraw(App& app) {
+	if (!app.surface || !app.shm)
+		return;
+	Buffer* buffer = acquireBuffer(app);
+	if (!buffer)
+		return;
+
+	drawFrame(app, *buffer);
+	wl_surface_attach(app.surface, buffer->buffer, 0, 0);
+	wl_surface_damage(app.surface, 0, 0, app.width, app.height);
+	wl_surface_commit(app.surface);
+	buffer->busy = true;
+}
+
+bool inCheckbox(const App& app, int x, int y) {
+	int boxX = app.width - 170;
+	int boxY = app.height - 40;
+	return x >= boxX && x < boxX + 160 && y >= boxY && y < boxY + 30;
+}
+
+void registryGlobal(void* data, wl_registry* registry, unsigned int name,
+	const char* interface, unsigned int version) {
+	App& app = *static_cast<App*>(data);
+	if (std::strcmp(interface, "wl_compositor") == 0) {
+		app.compositor = static_cast<wl_compositor*>(wl_registry_bind(registry, name,
+			&wl_compositor_interface, version > 5 ? 5 : version));
+	} else if (std::strcmp(interface, "wl_shm") == 0) {
+		app.shm = static_cast<wl_shm*>(wl_registry_bind(registry, name,
+			&wl_shm_interface, version > 1 ? 1 : version));
+	} else if (std::strcmp(interface, "wl_seat") == 0 && !app.seat) {
+		app.seat = static_cast<wl_seat*>(wl_registry_bind(registry, name,
+			&wl_seat_interface, version > 7 ? 7 : version));
+	} else if (std::strcmp(interface, "xdg_wm_base") == 0) {
+		app.wmBase = static_cast<xdg_wm_base*>(wl_registry_bind(registry, name,
+			&xdg_wm_base_interface, version > 3 ? 3 : version));
+	}
+}
+
+void registryGlobalRemove(void*, wl_registry*, unsigned int) {
+}
+
+wl_registry_listener registryListener = { registryGlobal, registryGlobalRemove };
+
+extern wl_keyboard_listener keyboardListener;
+extern wl_pointer_listener pointerListener;
+
+void seatCapabilities(void* data, wl_seat* seat, unsigned int capabilities) {
+	App& app = *static_cast<App*>(data);
+	if ((capabilities & WL_SEAT_CAPABILITY_KEYBOARD) && !app.keyboard) {
+		app.keyboard = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(app.keyboard, &keyboardListener, &app);
+	}
+	if ((capabilities & WL_SEAT_CAPABILITY_POINTER) && !app.pointer) {
+		app.pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(app.pointer, &pointerListener, &app);
+	}
+}
+
+void seatName(void*, wl_seat*, const char*) {
+}
+
+wl_seat_listener seatListener = { seatCapabilities, seatName };
+
+void keyboardKeymap(void* data, wl_keyboard*, unsigned int format, int fd, unsigned int size) {
+	App& app = *static_cast<App*>(data);
+	if (format != XKB_KEYMAP_FORMAT_TEXT_V1 || size == 0 || size > 1024 * 1024) {
+		close(fd);
+		return;
+	}
+
+	// The compositor's keymap fd is a memfd: mmap it rather than read()
+	// (read() can hit EOF immediately on some compositors).
+	void* mapped = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (mapped == MAP_FAILED)
+		return;
+
+	std::string keymap(static_cast<const char*>(mapped), size);
+	munmap(mapped, size);
+	initXkb(app, keymap);
+}
+
+void keyboardEnter(void*, wl_keyboard*, unsigned int, wl_surface*, wl_array*) {
+}
+
+void keyboardLeave(void*, wl_keyboard*, unsigned int, wl_surface*) {
+}
+
+void keyboardKey(void* data, wl_keyboard*, unsigned int, unsigned int,
+	unsigned int keycode, unsigned int state) {
+	App& app = *static_cast<App*>(data);
+	bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED ||
+		state == WL_KEYBOARD_KEY_STATE_REPEATED;
+
+	if (app.xkbState)
+		xkb_state_update_key(app.xkbState, keycode, down ? XKB_KEY_DOWN : XKB_KEY_UP);
+	if (!down)
+		return;
+
+	if (app.xkbState) {
+		xkb_keysym_t sym = xkb_state_key_get_one_sym(app.xkbState, keycode);
+		if (sym == kXkbKeyBackSpace) {
+			if (!app.input.empty())
+				app.input.pop_back();
+		} else if (sym < 0xff00) {
+			char utf8[8] = {};
+			int n = xkb_state_key_get_utf8(app.xkbState, keycode, utf8, sizeof(utf8) - 1);
+			unsigned char first = static_cast<unsigned char>(utf8[0]);
+			if (n > 0 && first >= 0x20 && first != 0x7f &&
+				app.input.size() + static_cast<size_t>(n) <= kMaxInput) {
+				app.input.append(utf8, static_cast<size_t>(n));
+			}
+		}
+	} else {
+		// Fallback when the keymap could not be compiled: US layout, evdev + 8.
+		unsigned int code = keycode > 8 ? keycode - 8 : keycode;
+		if (code == 42 || code == 54) {
+			app.shift = true;
+			return;
+		}
+		if (code == 14) {
+			if (!app.input.empty())
+				app.input.pop_back();
+		} else {
+			char c = keyToChar(code, app.shift);
+			if (c && app.input.size() < kMaxInput)
+				app.input.push_back(c);
+		}
+	}
+
+	updateOutput(app);
+	redraw(app);
+}
+
+void keyboardModifiers(void* data, wl_keyboard*, unsigned int,
+	unsigned int depressed, unsigned int latched, unsigned int locked, unsigned int) {
+	App& app = *static_cast<App*>(data);
+	if (app.xkbState)
+		xkb_state_update_mask(app.xkbState, depressed, latched, locked, 0, 0, 0);
+	// XKB modifier index 0 is Shift (index 1 is Caps Lock).
+	app.shift = (depressed & 1u) != 0;
+}
+
+void keyboardRepeatInfo(void*, wl_keyboard*, int, int) {
+}
+
+wl_keyboard_listener keyboardListener = {
+	keyboardKeymap, keyboardEnter, keyboardLeave, keyboardKey,
+	keyboardModifiers, keyboardRepeatInfo
+};
+
+void pointerEnter(void* data, wl_pointer*, unsigned int, wl_surface*,
+	wl_fixed_t x, wl_fixed_t y) {
+	App& app = *static_cast<App*>(data);
+	app.pointerX = wl_fixed_to_int(x);
+	app.pointerY = wl_fixed_to_int(y);
+}
+
+void pointerLeave(void*, wl_pointer*, unsigned int, wl_surface*) {
+}
+
+void pointerMotion(void* data, wl_pointer*, unsigned int, wl_fixed_t x, wl_fixed_t y) {
+	App& app = *static_cast<App*>(data);
+	app.pointerX = wl_fixed_to_int(x);
+	app.pointerY = wl_fixed_to_int(y);
+}
+
+void pointerButton(void* data, wl_pointer*, unsigned int, unsigned int,
+	unsigned int button, unsigned int state) {
+	App& app = *static_cast<App*>(data);
+	if (button != 0x110 || state != WL_POINTER_BUTTON_STATE_PRESSED)
+		return;
+	if (inCheckbox(app, app.pointerX, app.pointerY)) {
+		app.alwaysOnTop = !app.alwaysOnTop;
+		redraw(app);
+	}
+}
+
+void pointerAxis(void*, wl_pointer*, unsigned int, unsigned int, wl_fixed_t) {
+}
+
+void pointerFrame(void*, wl_pointer*) {
+}
+
+void pointerAxisSource(void*, wl_pointer*, unsigned int) {
+}
+
+void pointerAxisStop(void*, wl_pointer*, unsigned int, unsigned int) {
+}
+
+void pointerAxisDiscrete(void*, wl_pointer*, unsigned int, int) {
+}
+
+void pointerAxisValue120(void*, wl_pointer*, unsigned int, int) {
+}
+
+void pointerAxisRelativeDirection(void*, wl_pointer*, unsigned int, unsigned int) {
+}
+
+void pointerWarp(void*, wl_pointer*, wl_fixed_t, wl_fixed_t) {
+}
+
+wl_pointer_listener pointerListener = {
+	pointerEnter, pointerLeave, pointerMotion, pointerButton, pointerAxis,
+	pointerFrame, pointerAxisSource, pointerAxisStop, pointerAxisDiscrete,
+	pointerAxisValue120, pointerAxisRelativeDirection, pointerWarp
+};
+
+void wmBasePing(void*, xdg_wm_base* base, unsigned int serial) {
+	xdg_wm_base_pong(base, serial);
+}
+
+xdg_wm_base_listener wmBaseListener = { wmBasePing };
+
+void xdgSurfaceConfigure(void* data, xdg_surface* surface, unsigned int serial) {
+	xdg_surface_ack_configure(surface, serial);
+	App& app = *static_cast<App*>(data);
+	updateOutput(app);
+	redraw(app);
+}
+
+xdg_surface_listener xdgSurfaceListener = { xdgSurfaceConfigure };
+
+void toplevelConfigure(void* data, xdg_toplevel*, int width, int height, wl_array*) {
+	App& app = *static_cast<App*>(data);
+	if (width > 100 && height > 100) {
+		app.width = width;
+		app.height = height;
+	}
+}
+
+void toplevelClose(void* data, xdg_toplevel*) {
+	static_cast<App*>(data)->running = false;
+}
+
+void toplevelConfigureBounds(void*, xdg_toplevel*, int, int) {
+}
+
+void toplevelWmCapabilities(void*, xdg_toplevel*, wl_array*) {
+}
+
+xdg_toplevel_listener toplevelListener = {
+	toplevelConfigure, toplevelClose, toplevelConfigureBounds, toplevelWmCapabilities
+};
+
+} // namespace
+
+int main() {
+	App app;
+	app.display = wl_display_connect(nullptr);
+	if (!app.display) {
+		std::fprintf(stderr, "Cannot connect to a Wayland compositor.\n");
+		return 1;
+	}
+
+	app.registry = wl_display_get_registry(app.display);
+	wl_registry_add_listener(app.registry, &registryListener, &app);
+	wl_display_roundtrip(app.display);
+
+	if (!app.compositor || !app.shm || !app.seat || !app.wmBase) {
+		std::fprintf(stderr, "Missing wl_compositor, wl_shm, wl_seat or xdg_wm_base.\n");
+		return 1;
+	}
+
+	wl_seat_add_listener(app.seat, &seatListener, &app);
+	wl_display_roundtrip(app.display); // deliver seat capabilities
+
+	xdg_wm_base_add_listener(app.wmBase, &wmBaseListener, nullptr);
+
+	app.surface = wl_compositor_create_surface(app.compositor);
+	app.xdgSurface = xdg_wm_base_get_xdg_surface(app.wmBase, app.surface);
+	xdg_surface_add_listener(app.xdgSurface, &xdgSurfaceListener, &app);
+	app.toplevel = xdg_surface_get_toplevel(app.xdgSurface);
+	xdg_toplevel_add_listener(app.toplevel, &toplevelListener, &app);
+	xdg_toplevel_set_title(app.toplevel, "WinHexCalc (Wayland)");
+	wl_surface_commit(app.surface);
+	wl_display_roundtrip(app.display);
+
+	updateOutput(app);
+	redraw(app);
+
+	// Wayland has no portable "keep above" request for xdg_toplevel; the
+	// checkbox tracks the state but cannot change stacking order by itself.
+	while (app.running && wl_display_dispatch(app.display) != -1) {
+	}
+
+	xdg_toplevel_destroy(app.toplevel);
+	xdg_surface_destroy(app.xdgSurface);
+	wl_surface_destroy(app.surface);
+	if (app.keyboard)
+		wl_keyboard_destroy(app.keyboard);
+	if (app.pointer)
+		wl_pointer_destroy(app.pointer);
+	wl_seat_destroy(app.seat);
+	wl_registry_destroy(app.registry);
+	for (Buffer& buffer : app.buffers) {
+		wl_buffer_destroy(buffer.buffer);
+		munmap(buffer.data, buffer.size);
+		close(buffer.fd);
+	}
+	if (app.xkbState)
+		xkb_state_unref(app.xkbState);
+	if (app.xkbKeymap)
+		xkb_keymap_unref(app.xkbKeymap);
+	if (app.xkbContext)
+		xkb_context_unref(app.xkbContext);
+	wl_display_disconnect(app.display);
+	return 0;
+}
