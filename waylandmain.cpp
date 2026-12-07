@@ -10,6 +10,7 @@
 #include <cairo.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -60,6 +61,12 @@ struct App {
 	xdg_toplevel* toplevel = nullptr;
 	wl_keyboard* keyboard = nullptr;
 	wl_pointer* pointer = nullptr;
+	wl_data_device_manager* dataManager = nullptr;
+	wl_data_device* dataDevice = nullptr;
+	wl_data_offer* currentOffer = nullptr;
+	wl_data_source* clipboardSource = nullptr;
+	std::string clipboardText;
+	uint32_t lastSerial = 0;
 
 	int width = kWindowWidth;
 	int height = kWindowHeight;
@@ -69,7 +76,15 @@ struct App {
 	int pointerX = 0;
 	int pointerY = 0;
 	std::string input;
+	size_t cursor = 0; // byte offset into input, always on a UTF-8 boundary
 	std::string output;
+	size_t selectStart = 0;
+	size_t selectEnd = 0;
+	bool selecting = false;
+	bool contextMenu = false;
+	int menuX = 0;
+	int menuY = 0;
+	bool ctrl = false;
 	// deque keeps element addresses stable for wl_buffer user data.
 	std::deque<Buffer> buffers;
 
@@ -165,6 +180,78 @@ char keyToChar(unsigned int code, bool shift) {
 	case 57: return ' ';
 	}
 	return 0;
+}
+
+bool isUtf8Continuation(unsigned char c) {
+	return (c & 0xc0) == 0x80;
+}
+
+size_t previousCodepoint(const std::string& text, size_t pos) {
+	if (pos == 0)
+		return 0;
+	--pos;
+	while (pos > 0 && isUtf8Continuation(static_cast<unsigned char>(text[pos])))
+		--pos;
+	return pos;
+}
+
+size_t nextCodepoint(const std::string& text, size_t pos) {
+	if (pos >= text.size())
+		return text.size();
+	++pos;
+	while (pos < text.size() && isUtf8Continuation(static_cast<unsigned char>(text[pos])))
+		++pos;
+	return pos;
+}
+
+void setFont(cairo_t* cr) {
+	cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL,
+		CAIRO_FONT_WEIGHT_NORMAL);
+	cairo_set_font_size(cr, 14);
+}
+
+// Map a surface-local point in the output box to a byte offset in app.output.
+size_t outputIndexAt(const App& app, int x, int y) {
+	int row = (y - 70) / 20;
+	if (row < 0)
+		row = 0;
+
+	size_t lineStart = 0;
+	for (int i = 0; i < row; ++i) {
+		size_t nl = app.output.find('\n', lineStart);
+		if (nl == std::string::npos)
+			return app.output.size();
+		lineStart = nl + 1;
+	}
+	size_t lineEnd = app.output.find('\n', lineStart);
+	if (lineEnd == std::string::npos)
+		lineEnd = app.output.size();
+	std::string line = app.output.substr(lineStart, lineEnd - lineStart);
+
+	cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cairo_t* cr = cairo_create(surface);
+	setFont(cr);
+	double target = x - 16;
+	size_t best = lineStart;
+	double bestDistance = target < 0 ? -target : target;
+	for (size_t i = 0; i <= line.size(); ++i) {
+		std::string prefix = line.substr(0, i);
+		cairo_text_extents_t extents;
+		cairo_text_extents(cr, prefix.c_str(), &extents);
+		double distance = extents.x_advance > target
+			? extents.x_advance - target : target - extents.x_advance;
+		if (distance < bestDistance) {
+			bestDistance = distance;
+			best = lineStart + i;
+		}
+	}
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+	return best;
+}
+
+bool inOutputBox(const App& app, int x, int y) {
+	return x >= 10 && x < app.width - 10 && y >= 50 && y < app.height - 50;
 }
 
 void binaryString(unsigned int value, char out[36]) {
@@ -284,9 +371,7 @@ void drawFrame(App& app, Buffer& target) {
 
 	cairo_set_source_rgb(cr, 1, 1, 1);
 	cairo_paint(cr);
-	cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL,
-		CAIRO_FONT_WEIGHT_NORMAL);
-	cairo_set_font_size(cr, 14);
+	setFont(cr);
 	cairo_set_source_rgb(cr, 0, 0, 0);
 	cairo_set_line_width(cr, 1);
 
@@ -295,8 +380,9 @@ void drawFrame(App& app, Buffer& target) {
 	cairo_stroke(cr);
 	cairo_move_to(cr, 16, 30);
 	cairo_show_text(cr, app.input.c_str());
+	std::string beforeCursor = app.input.substr(0, app.cursor);
 	cairo_text_extents_t extents;
-	cairo_text_extents(cr, app.input.c_str(), &extents);
+	cairo_text_extents(cr, beforeCursor.c_str(), &extents);
 	cairo_move_to(cr, 16 + extents.x_advance, 15);
 	cairo_line_to(cr, 16 + extents.x_advance, 35);
 	cairo_stroke(cr);
@@ -307,11 +393,30 @@ void drawFrame(App& app, Buffer& target) {
 	cairo_save(cr);
 	cairo_rectangle(cr, 12, 52, app.width - 24, app.height - 104);
 	cairo_clip(cr);
+	size_t selectedFrom = std::min(app.selectStart, app.selectEnd);
+	size_t selectedTo = std::max(app.selectStart, app.selectEnd);
 	const char* line = app.output.c_str();
 	int row = 0;
 	while (*line && row < 40) {
 		const char* next = std::strchr(line, '\n');
 		std::string text = next ? std::string(line, next - line) : std::string(line);
+		size_t lineStart = static_cast<size_t>(line - app.output.c_str());
+		size_t lineEnd = lineStart + text.size();
+		if (selectedFrom < selectedTo && lineStart < selectedTo && selectedFrom < lineEnd) {
+			size_t from = std::max(lineStart, selectedFrom);
+			size_t to = std::min(lineEnd, selectedTo);
+			cairo_text_extents_t prefixExtents;
+			cairo_text_extents_t selectedExtents;
+			cairo_text_extents(cr, app.output.substr(lineStart, from - lineStart).c_str(),
+				&prefixExtents);
+			cairo_text_extents(cr, app.output.substr(from, to - from).c_str(),
+				&selectedExtents);
+			cairo_set_source_rgb(cr, 0.72, 0.85, 1.0);
+			cairo_rectangle(cr, 16 + prefixExtents.x_advance, 70 + row * 20 - 14,
+				selectedExtents.x_advance, 18);
+			cairo_fill(cr);
+			cairo_set_source_rgb(cr, 0, 0, 0);
+		}
 		cairo_move_to(cr, 16, 70 + row * 20);
 		cairo_show_text(cr, text.c_str());
 		++row;
@@ -334,6 +439,16 @@ void drawFrame(App& app, Buffer& target) {
 	}
 	cairo_move_to(cr, boxX + 22, boxY + 21);
 	cairo_show_text(cr, "Always on Top");
+
+	if (app.contextMenu) {
+		cairo_rectangle(cr, app.menuX + 0.5, app.menuY + 0.5, 100, 28);
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_fill_preserve(cr);
+		cairo_set_source_rgb(cr, 0, 0, 0);
+		cairo_stroke(cr);
+		cairo_move_to(cr, app.menuX + 10, app.menuY + 19);
+		cairo_show_text(cr, "Copy");
+	}
 
 	cairo_surface_flush(surface);
 	cairo_destroy(cr);
@@ -369,6 +484,87 @@ void applyAlwaysOnTop(App& app) {
 		app.alwaysOnTop ? kPlasmaStateKeepAbove : 0);
 }
 
+void dataSourceTarget(void*, wl_data_source*, const char*) {
+}
+
+void dataSourceSend(void* data, wl_data_source*, const char*, int32_t fd) {
+	App& app = *static_cast<App*>(data);
+	size_t offset = 0;
+	while (offset < app.clipboardText.size()) {
+		ssize_t n = write(fd, app.clipboardText.data() + offset,
+			app.clipboardText.size() - offset);
+		if (n <= 0)
+			break;
+		offset += static_cast<size_t>(n);
+	}
+	close(fd);
+}
+
+void dataSourceCancelled(void* data, wl_data_source*) {
+	App& app = *static_cast<App*>(data);
+	if (app.clipboardSource) {
+		wl_data_source_destroy(app.clipboardSource);
+		app.clipboardSource = nullptr;
+	}
+}
+
+void dataSourceDndDone(void*, wl_data_source*) {
+}
+
+void dataSourceAction(void*, wl_data_source*, unsigned int) {
+}
+
+wl_data_source_listener dataSourceListener = {
+	dataSourceTarget, dataSourceSend, dataSourceCancelled,
+	dataSourceDndDone, dataSourceDndDone, dataSourceAction
+};
+
+void dataDeviceOffer(void* data, wl_data_device*, wl_data_offer* offer) {
+	App& app = *static_cast<App*>(data);
+	if (app.currentOffer)
+		wl_data_offer_destroy(app.currentOffer);
+	app.currentOffer = offer;
+}
+
+void dataDeviceEnter(void*, wl_data_device*, unsigned int, wl_surface*,
+	wl_fixed_t, wl_fixed_t, wl_data_offer*) {
+}
+
+void dataDeviceLeave(void*, wl_data_device*) {
+}
+
+void dataDeviceMotion(void*, wl_data_device*, unsigned int, wl_fixed_t, wl_fixed_t) {
+}
+
+void dataDeviceDrop(void*, wl_data_device*) {
+}
+
+void dataDeviceSelection(void*, wl_data_device*, wl_data_offer*) {
+}
+
+wl_data_device_listener dataDeviceListener = {
+	dataDeviceOffer, dataDeviceEnter, dataDeviceLeave,
+	dataDeviceMotion, dataDeviceDrop, dataDeviceSelection
+};
+
+void copySelection(App& app) {
+	size_t from = std::min(app.selectStart, app.selectEnd);
+	size_t to = std::max(app.selectStart, app.selectEnd);
+	if (from == to || !app.dataDevice || !app.dataManager)
+		return;
+
+	app.clipboardText = app.output.substr(from, to - from);
+	if (app.clipboardSource) {
+		wl_data_source_destroy(app.clipboardSource);
+		app.clipboardSource = nullptr;
+	}
+	app.clipboardSource = wl_data_device_manager_create_data_source(app.dataManager);
+	wl_data_source_add_listener(app.clipboardSource, &dataSourceListener, &app);
+	wl_data_source_offer(app.clipboardSource, "UTF8_STRING");
+	wl_data_source_offer(app.clipboardSource, "text/plain;charset=utf-8");
+	wl_data_device_set_selection(app.dataDevice, app.clipboardSource, app.lastSerial);
+}
+
 void registryGlobal(void* data, wl_registry* registry, unsigned int name,
 	const char* interface, unsigned int version) {
 	App& app = *static_cast<App*>(data);
@@ -392,6 +588,10 @@ void registryGlobal(void* data, wl_registry* registry, unsigned int name,
 		app.plasmaManager = static_cast<org_kde_plasma_window_management*>(wl_registry_bind(
 			registry, name, &org_kde_plasma_window_management_interface,
 			version > 21 ? 21 : version));
+	} else if (std::strcmp(interface, "wl_data_device_manager") == 0) {
+		app.dataManager = static_cast<wl_data_device_manager*>(wl_registry_bind(
+			registry, name, &wl_data_device_manager_interface,
+			version > 3 ? 3 : version));
 	}
 }
 
@@ -432,6 +632,10 @@ extern wl_pointer_listener pointerListener;
 
 void seatCapabilities(void* data, wl_seat* seat, unsigned int capabilities) {
 	App& app = *static_cast<App*>(data);
+	if (app.dataManager && !app.dataDevice) {
+		app.dataDevice = wl_data_device_manager_get_data_device(app.dataManager, seat);
+		wl_data_device_add_listener(app.dataDevice, &dataDeviceListener, &app);
+	}
 	if ((capabilities & WL_SEAT_CAPABILITY_KEYBOARD) && !app.keyboard) {
 		app.keyboard = wl_seat_get_keyboard(seat);
 		wl_keyboard_add_listener(app.keyboard, &keyboardListener, &app);
@@ -472,9 +676,10 @@ void keyboardEnter(void*, wl_keyboard*, unsigned int, wl_surface*, wl_array*) {
 void keyboardLeave(void*, wl_keyboard*, unsigned int, wl_surface*) {
 }
 
-void keyboardKey(void* data, wl_keyboard*, unsigned int, unsigned int,
+void keyboardKey(void* data, wl_keyboard*, unsigned int serial, unsigned int,
 	unsigned int keycode, unsigned int state) {
 	App& app = *static_cast<App*>(data);
+	app.lastSerial = serial;
 	bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED ||
 		state == WL_KEYBOARD_KEY_STATE_REPEATED;
 
@@ -486,16 +691,43 @@ void keyboardKey(void* data, wl_keyboard*, unsigned int, unsigned int,
 
 	if (app.xkbState) {
 		xkb_keysym_t sym = xkb_state_key_get_one_sym(app.xkbState, kc);
+		if (app.ctrl && (sym == 'c' || sym == 'C')) {
+			copySelection(app);
+			redraw(app);
+			return;
+		}
+		if (sym == XKB_KEY_Escape && app.contextMenu) {
+			app.contextMenu = false;
+			redraw(app);
+			return;
+		}
 		if (sym == kXkbKeyBackSpace) {
-			if (!app.input.empty())
-				app.input.pop_back();
+			if (app.cursor > 0) {
+				size_t start = previousCodepoint(app.input, app.cursor);
+				app.input.erase(start, app.cursor - start);
+				app.cursor = start;
+			}
+		} else if (sym == XKB_KEY_Delete) {
+			if (app.cursor < app.input.size()) {
+				size_t end = nextCodepoint(app.input, app.cursor);
+				app.input.erase(app.cursor, end - app.cursor);
+			}
+		} else if (sym == XKB_KEY_Left) {
+			app.cursor = previousCodepoint(app.input, app.cursor);
+		} else if (sym == XKB_KEY_Right) {
+			app.cursor = nextCodepoint(app.input, app.cursor);
+		} else if (sym == XKB_KEY_Home) {
+			app.cursor = 0;
+		} else if (sym == XKB_KEY_End) {
+			app.cursor = app.input.size();
 		} else if (sym < 0xff00) {
 			char utf8[8] = {};
 			int n = xkb_state_key_get_utf8(app.xkbState, kc, utf8, sizeof(utf8) - 1);
 			unsigned char first = static_cast<unsigned char>(utf8[0]);
 			if (n > 0 && first >= 0x20 && first != 0x7f &&
 				app.input.size() + static_cast<size_t>(n) <= kMaxInput) {
-				app.input.append(utf8, static_cast<size_t>(n));
+				app.input.insert(app.cursor, utf8, static_cast<size_t>(n));
+				app.cursor += static_cast<size_t>(n);
 			}
 		}
 	} else {
@@ -505,13 +737,31 @@ void keyboardKey(void* data, wl_keyboard*, unsigned int, unsigned int,
 			app.shift = true;
 			return;
 		}
-		if (code == 14) {
-			if (!app.input.empty())
-				app.input.pop_back();
+		if (code == 14) { // Backspace
+			if (app.cursor > 0) {
+				size_t start = previousCodepoint(app.input, app.cursor);
+				app.input.erase(start, app.cursor - start);
+				app.cursor = start;
+			}
+		} else if (code == 111) { // Delete
+			if (app.cursor < app.input.size()) {
+				size_t end = nextCodepoint(app.input, app.cursor);
+				app.input.erase(app.cursor, end - app.cursor);
+			}
+		} else if (code == 105) {
+			app.cursor = previousCodepoint(app.input, app.cursor);
+		} else if (code == 106) {
+			app.cursor = nextCodepoint(app.input, app.cursor);
+		} else if (code == 102) {
+			app.cursor = 0;
+		} else if (code == 107) {
+			app.cursor = app.input.size();
 		} else {
 			char c = keyToChar(code, app.shift);
-			if (c && app.input.size() < kMaxInput)
-				app.input.push_back(c);
+			if (c && app.input.size() < kMaxInput) {
+				app.input.insert(app.cursor, 1, c);
+				++app.cursor;
+			}
 		}
 	}
 
@@ -524,8 +774,9 @@ void keyboardModifiers(void* data, wl_keyboard*, unsigned int,
 	App& app = *static_cast<App*>(data);
 	if (app.xkbState)
 		xkb_state_update_mask(app.xkbState, depressed, latched, locked, 0, 0, 0);
-	// XKB modifier index 0 is Shift (index 1 is Caps Lock).
+	// XKB modifier indices: 0 = Shift, 1 = Lock, 2 = Control.
 	app.shift = (depressed & 1u) != 0;
+	app.ctrl = (depressed & 4u) != 0;
 }
 
 void keyboardRepeatInfo(void*, wl_keyboard*, int, int) {
@@ -550,16 +801,53 @@ void pointerMotion(void* data, wl_pointer*, unsigned int, wl_fixed_t x, wl_fixed
 	App& app = *static_cast<App*>(data);
 	app.pointerX = wl_fixed_to_int(x);
 	app.pointerY = wl_fixed_to_int(y);
+	if (app.selecting) {
+		app.selectEnd = outputIndexAt(app, app.pointerX, app.pointerY);
+		redraw(app);
+	}
 }
 
-void pointerButton(void* data, wl_pointer*, unsigned int, unsigned int,
+void pointerButton(void* data, wl_pointer*, unsigned int serial, unsigned int,
 	unsigned int button, unsigned int state) {
 	App& app = *static_cast<App*>(data);
-	if (button != 0x110 || state != WL_POINTER_BUTTON_STATE_PRESSED)
-		return;
-	if (inCheckbox(app, app.pointerX, app.pointerY)) {
-		app.alwaysOnTop = !app.alwaysOnTop;
-		applyAlwaysOnTop(app);
+	app.lastSerial = serial;
+	bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+
+	if (button == 0x110) { // left
+		if (!pressed) {
+			if (app.selecting) {
+				app.selecting = false;
+				redraw(app);
+			}
+			return;
+		}
+		if (app.contextMenu) {
+			bool inItem = app.pointerX >= app.menuX &&
+				app.pointerX < app.menuX + 100 &&
+				app.pointerY >= app.menuY && app.pointerY < app.menuY + 28;
+			app.contextMenu = false;
+			if (inItem)
+				copySelection(app);
+			redraw(app);
+			return;
+		}
+		if (inCheckbox(app, app.pointerX, app.pointerY)) {
+			app.alwaysOnTop = !app.alwaysOnTop;
+			applyAlwaysOnTop(app);
+			redraw(app);
+			return;
+		}
+		if (inOutputBox(app, app.pointerX, app.pointerY)) {
+			size_t pos = outputIndexAt(app, app.pointerX, app.pointerY);
+			app.selectStart = app.selectEnd = pos;
+			app.selecting = true;
+			redraw(app);
+		}
+	} else if (button == 0x111 && pressed && // right (BTN_RIGHT)
+		inOutputBox(app, app.pointerX, app.pointerY)) {
+		app.menuX = std::max(10, std::min(app.pointerX, app.width - 110));
+		app.menuY = std::max(50, std::min(app.pointerY, app.height - 80));
+		app.contextMenu = true;
 		redraw(app);
 	}
 }
@@ -721,6 +1009,14 @@ int main() {
 		munmap(buffer.data, buffer.size);
 		close(buffer.fd);
 	}
+	if (app.currentOffer)
+		wl_data_offer_destroy(app.currentOffer);
+	if (app.clipboardSource)
+		wl_data_source_destroy(app.clipboardSource);
+	if (app.dataDevice)
+		wl_data_device_destroy(app.dataDevice);
+	if (app.dataManager)
+		wl_data_device_manager_destroy(app.dataManager);
 	if (app.xkbState)
 		xkb_state_unref(app.xkbState);
 	if (app.xkbKeymap)
