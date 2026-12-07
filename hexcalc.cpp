@@ -23,9 +23,6 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 */
 
-// Based on the expression evaluator by Peter Kankowski, 2007.
-// http://www.strchr.com/expression_evaluator
-
 #include "hexcalc.h"
 
 namespace {
