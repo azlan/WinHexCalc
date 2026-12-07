@@ -4,6 +4,7 @@
 
 #include <wayland-client.h>
 #include "xdg-shell-protocol.h"
+#include "xdg-decoration-protocol.h"
 
 #include <cairo.h>
 #include <xkbcommon/xkbcommon.h>
@@ -46,6 +47,8 @@ struct App {
 	wl_shm* shm = nullptr;
 	wl_seat* seat = nullptr;
 	xdg_wm_base* wmBase = nullptr;
+	zxdg_decoration_manager_v1* decorationManager = nullptr;
+	zxdg_toplevel_decoration_v1* decoration = nullptr;
 	wl_surface* surface = nullptr;
 	xdg_surface* xdgSurface = nullptr;
 	xdg_toplevel* toplevel = nullptr;
@@ -366,6 +369,10 @@ void registryGlobal(void* data, wl_registry* registry, unsigned int name,
 	} else if (std::strcmp(interface, "xdg_wm_base") == 0) {
 		app.wmBase = static_cast<xdg_wm_base*>(wl_registry_bind(registry, name,
 			&xdg_wm_base_interface, version > 3 ? 3 : version));
+	} else if (std::strcmp(interface, "zxdg_decoration_manager_v1") == 0) {
+		app.decorationManager = static_cast<zxdg_decoration_manager_v1*>(wl_registry_bind(
+			registry, name, &zxdg_decoration_manager_v1_interface,
+			version > 2 ? 2 : version));
 	}
 }
 
@@ -546,6 +553,11 @@ void wmBasePing(void*, xdg_wm_base* base, unsigned int serial) {
 
 xdg_wm_base_listener wmBaseListener = { wmBasePing };
 
+void decorationConfigure(void*, zxdg_toplevel_decoration_v1*, unsigned int) {
+}
+
+zxdg_toplevel_decoration_v1_listener decorationListener = { decorationConfigure };
+
 void xdgSurfaceConfigure(void* data, xdg_surface* surface, unsigned int serial) {
 	xdg_surface_ack_configure(surface, serial);
 	App& app = *static_cast<App*>(data);
@@ -611,6 +623,14 @@ int main() {
 	xdg_surface_add_listener(app.xdgSurface, &xdgSurfaceListener, &app);
 	app.toplevel = xdg_surface_get_toplevel(app.xdgSurface);
 	xdg_toplevel_add_listener(app.toplevel, &toplevelListener, &app);
+	if (app.decorationManager) {
+		app.decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
+			app.decorationManager, app.toplevel);
+		zxdg_toplevel_decoration_v1_add_listener(app.decoration,
+			&decorationListener, nullptr);
+		zxdg_toplevel_decoration_v1_set_mode(app.decoration,
+			ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
 	xdg_toplevel_set_title(app.toplevel, "WinHexCalc (Wayland)");
 	wl_surface_commit(app.surface);
 	wl_display_roundtrip(app.display);
@@ -623,6 +643,10 @@ int main() {
 	while (app.running && wl_display_dispatch(app.display) != -1) {
 	}
 
+	if (app.decoration)
+		zxdg_toplevel_decoration_v1_destroy(app.decoration);
+	if (app.decorationManager)
+		zxdg_decoration_manager_v1_destroy(app.decorationManager);
 	xdg_toplevel_destroy(app.toplevel);
 	xdg_surface_destroy(app.xdgSurface);
 	wl_surface_destroy(app.surface);
