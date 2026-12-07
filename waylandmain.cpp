@@ -10,6 +10,7 @@
 
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <string>
@@ -66,6 +67,9 @@ struct App {
 	xkb_context* xkbContext = nullptr;
 	xkb_keymap* xkbKeymap = nullptr;
 	xkb_state* xkbState = nullptr;
+	// KWin here sends raw evdev codes; the keymap wants evdev + 8.
+	// Override with WINHEXCALC_KEYCODE_OFFSET=0 on conforming compositors.
+	int keycodeOffset = 8;
 };
 
 extern wl_buffer_listener bufferListener;
@@ -88,6 +92,15 @@ void initXkb(App& app, const std::string& keymap) {
 	app.xkbContext = context;
 	app.xkbKeymap = compiled;
 	app.xkbState = state;
+}
+
+// KWin here forwards raw evdev keycodes; the keymap (and the Wayland spec)
+// uses evdev + 8. Apply that conversion before asking xkbcommon for symbols.
+unsigned int resolveKeycode(const App& app, unsigned int keycode) {
+	if (!app.xkbState || app.keycodeOffset == 0)
+		return keycode;
+	unsigned int shifted = keycode + static_cast<unsigned int>(app.keycodeOffset);
+	return shifted <= xkb_keymap_max_keycode(app.xkbKeymap) ? shifted : keycode;
 }
 
 // Fallback for keymaps that cannot be compiled: US layout, evdev keycodes + 8.
@@ -412,19 +425,20 @@ void keyboardKey(void* data, wl_keyboard*, unsigned int, unsigned int,
 	bool down = state == WL_KEYBOARD_KEY_STATE_PRESSED ||
 		state == WL_KEYBOARD_KEY_STATE_REPEATED;
 
+	unsigned int kc = resolveKeycode(app, keycode);
 	if (app.xkbState)
-		xkb_state_update_key(app.xkbState, keycode, down ? XKB_KEY_DOWN : XKB_KEY_UP);
+		xkb_state_update_key(app.xkbState, kc, down ? XKB_KEY_DOWN : XKB_KEY_UP);
 	if (!down)
 		return;
 
 	if (app.xkbState) {
-		xkb_keysym_t sym = xkb_state_key_get_one_sym(app.xkbState, keycode);
+		xkb_keysym_t sym = xkb_state_key_get_one_sym(app.xkbState, kc);
 		if (sym == kXkbKeyBackSpace) {
 			if (!app.input.empty())
 				app.input.pop_back();
 		} else if (sym < 0xff00) {
 			char utf8[8] = {};
-			int n = xkb_state_key_get_utf8(app.xkbState, keycode, utf8, sizeof(utf8) - 1);
+			int n = xkb_state_key_get_utf8(app.xkbState, kc, utf8, sizeof(utf8) - 1);
 			unsigned char first = static_cast<unsigned char>(utf8[0]);
 			if (n > 0 && first >= 0x20 && first != 0x7f &&
 				app.input.size() + static_cast<size_t>(n) <= kMaxInput) {
@@ -567,6 +581,11 @@ xdg_toplevel_listener toplevelListener = {
 
 int main() {
 	App app;
+	if (const char* override = std::getenv("WINHEXCALC_KEYCODE_OFFSET")) {
+		int value = std::atoi(override);
+		if (value >= 0 && value <= 8)
+			app.keycodeOffset = value;
+	}
 	app.display = wl_display_connect(nullptr);
 	if (!app.display) {
 		std::fprintf(stderr, "Cannot connect to a Wayland compositor.\n");
