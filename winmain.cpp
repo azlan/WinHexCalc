@@ -18,6 +18,53 @@ processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 const char g_szClassName[] = "WinHexCalc";
 
+static int g_dpi = 96;
+
+static int scale(int value)
+{
+	return MulDiv(value, g_dpi, 96);
+}
+
+static UINT windowDpi(HWND hwnd)
+{
+	typedef UINT (WINAPI *GetDpiForWindowFn)(HWND);
+	GetDpiForWindowFn getDpiForWindow = (GetDpiForWindowFn)GetProcAddress(GetModuleHandleA("user32.dll"), "GetDpiForWindow");
+	if (getDpiForWindow)
+		return getDpiForWindow(hwnd);
+
+	HDC hdc = GetDC(hwnd);
+	UINT dpi = GetDeviceCaps(hdc, LOGPIXELSX);
+	ReleaseDC(hwnd, hdc);
+	return dpi;
+}
+
+static UINT screenDpi()
+{
+	HDC hdc = GetDC(NULL);
+	UINT dpi = GetDeviceCaps(hdc, LOGPIXELSX);
+	ReleaseDC(NULL, hdc);
+	return dpi;
+}
+
+static void enableDpiAwareness()
+{
+	// Per-monitor v2 (Windows 10 1703+), then system DPI aware (Vista+).
+	typedef BOOL (WINAPI *SetProcessDpiAwarenessContextFn)(HANDLE);
+	SetProcessDpiAwarenessContextFn setContext = (SetProcessDpiAwarenessContextFn)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDpiAwarenessContext");
+	if (setContext && setContext((HANDLE)-4)) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+		return;
+
+	typedef BOOL (WINAPI *SetProcessDPIAwareFn)();
+	SetProcessDPIAwareFn setAware = (SetProcessDPIAwareFn)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDPIAware");
+	if (setAware)
+		setAware();
+}
+
+static HFONT createScaledFont()
+{
+	return CreateFont(-scale(17), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FF_DONTCARE, "Courier New");
+}
+
 static int currentBitWidth(HWND hBitWidth)
 {
 	switch (SendMessage(hBitWidth, CB_GETCURSEL, 0, 0))
@@ -109,12 +156,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 	static HWND hAlwaysTop;
 	static HWND hBitWidth;
 	static HBRUSH hBrush;
+	static HFONT hFont;
 
 	switch (msg)
 	{
 		case WM_CREATE:
 		{
-			HFONT hfDefault;
+			g_dpi = windowDpi(hwnd);
 
 			hOutput = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
 				WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL,
@@ -146,15 +194,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			SendMessage(hBitWidth, CB_ADDSTRING, 0, (LPARAM)"64-bit");
 			SendMessage(hBitWidth, CB_SETCURSEL, 2, 0);
 
-			hfDefault = CreateFont(-17, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FF_DONTCARE, "Courier New");
+			hFont = createScaledFont();
 			//hfDefault=CreateFont(-17,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,DEFAULT_QUALITY,FF_DONTCARE,"Consolas");
 
 			hBrush = CreateSolidBrush(RGB(255, 255, 255));
 
 			//hfDefault = GetStockObject(DEFAULT_GUI_FONT);
-			SendMessage(hInput, WM_SETFONT, (WPARAM)hfDefault, MAKELPARAM(FALSE, 0));
-			SendMessage(hOutput, WM_SETFONT, (WPARAM)hfDefault, MAKELPARAM(FALSE, 0));
-			SendMessage(hBitWidth, WM_SETFONT, (WPARAM)hfDefault, MAKELPARAM(FALSE, 0));
+			SendMessage(hInput, WM_SETFONT, (WPARAM)hFont, MAKELPARAM(FALSE, 0));
+			SendMessage(hOutput, WM_SETFONT, (WPARAM)hFont, MAKELPARAM(FALSE, 0));
+			SendMessage(hBitWidth, WM_SETFONT, (WPARAM)hFont, MAKELPARAM(FALSE, 0));
+			SendMessage(hAlwaysTop, WM_SETFONT, (WPARAM)hFont, MAKELPARAM(FALSE, 0));
 			
 			// set default focus on text input control
 			SetFocus(hInput);
@@ -167,10 +216,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
 			RECT rcClient;
 			GetClientRect(hwnd, &rcClient);
-			SetWindowPos(hOutput, NULL, 10, 50, rcClient.right - 20, rcClient.bottom - 100, SWP_NOZORDER);
-			SetWindowPos(hInput, NULL, 10, 10, rcClient.right - 20, 30, SWP_NOZORDER);
-			SetWindowPos(hAlwaysTop, NULL, rcClient.right - 140, rcClient.bottom - 40, 160, 30, SWP_NOZORDER);
-			SetWindowPos(hBitWidth, NULL, 10, rcClient.bottom - 40, 100, 200, SWP_NOZORDER);
+			SetWindowPos(hOutput, NULL, scale(10), scale(50), rcClient.right - scale(20), rcClient.bottom - scale(100), SWP_NOZORDER);
+			SetWindowPos(hInput, NULL, scale(10), scale(10), rcClient.right - scale(20), scale(30), SWP_NOZORDER);
+			SetWindowPos(hAlwaysTop, NULL, rcClient.right - scale(170), rcClient.bottom - scale(40), scale(160), scale(30), SWP_NOZORDER);
+			SetWindowPos(hBitWidth, NULL, scale(10), rcClient.bottom - scale(40), scale(100), scale(200), SWP_NOZORDER);
+			break;
+		}
+		case WM_DPICHANGED:
+		{
+			g_dpi = HIWORD(wParam);
+			RECT* suggested = (RECT*)lParam;
+			SetWindowPos(hwnd, NULL, suggested->left, suggested->top,
+				suggested->right - suggested->left, suggested->bottom - suggested->top,
+				SWP_NOZORDER | SWP_NOACTIVATE);
+
+			HFONT font = createScaledFont();
+			SendMessage(hInput, WM_SETFONT, (WPARAM)font, MAKELPARAM(FALSE, 0));
+			SendMessage(hOutput, WM_SETFONT, (WPARAM)font, MAKELPARAM(FALSE, 0));
+			SendMessage(hBitWidth, WM_SETFONT, (WPARAM)font, MAKELPARAM(FALSE, 0));
+			SendMessage(hAlwaysTop, WM_SETFONT, (WPARAM)font, MAKELPARAM(FALSE, 0));
+			if (hFont)
+				DeleteObject(hFont);
+			hFont = font;
 			break;
 		}
 		case WM_COMMAND:
@@ -234,6 +301,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow)
 	HWND hwnd;
 	MSG Msg;
 
+	enableDpiAwareness();
+	g_dpi = screenDpi();
+
 
 	//Step 1: Registering the Window Class
 	wc.cbSize = sizeof(WNDCLASSEX);
@@ -262,7 +332,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow)
 		g_szClassName,
 		"WinHexCalc v0.2 - https://www.github.com/azlan/WinHexCalc",
 		WS_OVERLAPPEDWINDOW,
-		CW_USEDEFAULT, CW_USEDEFAULT, 630, 400,
+		CW_USEDEFAULT, CW_USEDEFAULT, scale(630), scale(400),
 		NULL, NULL, hInstance, NULL);
 
 	if (hwnd == NULL)
