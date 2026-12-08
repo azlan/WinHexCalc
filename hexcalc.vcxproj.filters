@@ -15,24 +15,21 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="hexcalc.cpp">
+    <ClCompile Include="src\core\hexcalc.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="test.cpp">
+    <ClCompile Include="src\core\test.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="winmain.cpp">
+    <ClCompile Include="src\win\winmain.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="helper.h">
+    <ClInclude Include="src\core\hexcalc.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="hexcalc.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="test.h">
+    <ClInclude Include="src\core\test.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

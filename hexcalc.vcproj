@@ -41,6 +41,7 @@
 			<Tool
 				Name="VCCLCompilerTool"
 				Optimization="0"
+				AdditionalIncludeDirectories=".\src\core;.\src\win"
 				PreprocessorDefinitions="WIN32;_DEBUG;_WINDOWS"
 				MinimalRebuild="true"
 				BasicRuntimeChecks="3"
@@ -114,6 +115,7 @@
 				Name="VCCLCompilerTool"
 				Optimization="2"
 				EnableIntrinsicFunctions="true"
+				AdditionalIncludeDirectories=".\src\core;.\src\win"
 				PreprocessorDefinitions="WIN32;NDEBUG;_WINDOWS"
 				RuntimeLibrary="0"
 				EnableFunctionLevelLinking="true"
@@ -171,15 +173,15 @@
 			UniqueIdentifier="{4FC737F1-C7A5-4376-A066-2A32D752A2FF}"
 			>
 			<File
-				RelativePath=".\hexcalc.cpp"
+				RelativePath=".\src\core\hexcalc.cpp"
 				>
 			</File>
 			<File
-				RelativePath=".\test.cpp"
+				RelativePath=".\src\core\test.cpp"
 				>
 			</File>
 			<File
-				RelativePath=".\winmain.cpp"
+				RelativePath=".\src\win\winmain.cpp"
 				>
 			</File>
 		</Filter>
@@ -189,15 +191,11 @@
 			UniqueIdentifier="{93995380-89BD-4b04-88EB-625FBE52EBFB}"
 			>
 			<File
-				RelativePath=".\helper.h"
+				RelativePath=".\src\core\hexcalc.h"
 				>
 			</File>
 			<File
-				RelativePath=".\hexcalc.h"
-				>
-			</File>
-			<File
-				RelativePath=".\test.h"
+				RelativePath=".\src\core\test.h"
 				>
 			</File>
 		</Filter>

@@ -12,22 +12,21 @@ else
 	LDFLAGS=-Wall -W -s -mwindows
 endif
 
-INCPATH=.
-SRCPATH=.
+INCPATH=src/core
+SRCPATH=src
 OBJPATH=obj
 LIBPATH=lib
 BINPATH=.
 
-SRC=$(SRCPATH)/winmain.cpp \
-    $(SRCPATH)/hexcalc.cpp \
-    $(SRCPATH)/test.cpp
-OBJ=$(OBJPATH)/winmain.o \
-    $(OBJPATH)/hexcalc.o \
-    $(OBJPATH)/test.o
+WIN_OBJPATH=$(OBJPATH)/win
+LINUX_OBJPATH=$(OBJPATH)/linux
+
+WIN_OBJ=$(WIN_OBJPATH)/winmain.o \
+    $(WIN_OBJPATH)/hexcalc.o \
+    $(WIN_OBJPATH)/test.o
 EXEC=$(BINPATH)/hexcalc.exe
 
 LINUX_EXEC=$(BINPATH)/waylandcalc
-LINUX_OBJPATH=$(OBJPATH)/linux
 LINUX_PROTO=$(shell pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 DECOR_PROTO=$(shell pkg-config --variable=pkgdatadir wayland-protocols)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
 PLASMA_PROTO=wlgui/protocols/plasma-window-management.xml
@@ -46,15 +45,22 @@ LINUX_OBJ=$(LINUX_OBJPATH)/waylandmain.o \
 
 INCLUDES=-I ./$(INCPATH)
 
-default: OBJPATH $(EXEC)
-	
-OBJPATH:
-	@mkdir -p $(OBJPATH)
+default: $(WIN_OBJPATH) $(EXEC)
 
-$(EXEC): $(OBJ)
+$(WIN_OBJPATH):
+	@mkdir -p $(WIN_OBJPATH)
+
+$(EXEC): $(WIN_OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
 
-$(OBJPATH)/%.o: $(SRCPATH)/%.cpp $(INCPATH)/*.h
+# The core sources are shared by both front ends; the front end lives in its
+# own directory. Pattern rules are tried in order, so core wins for shared files.
+$(WIN_OBJPATH)/%.o: $(SRCPATH)/core/%.cpp $(INCPATH)/*.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+$(WIN_OBJPATH)/%.o: $(SRCPATH)/win/%.cpp $(INCPATH)/*.h
+	@mkdir -p $(dir $@)
 	$(CC) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
 .PHONY: linux wayland clean cleanall
@@ -69,12 +75,17 @@ $(LINUX_OBJPATH):
 $(LINUX_EXEC): $(LINUX_OBJ)
 	$(CC) -o $@ $^ $(WAYLAND_LIBS)
 
-$(LINUX_OBJPATH)/%.o: $(SRCPATH)/%.cpp $(INCPATH)/*.h
-	$(CC) $(CXXFLAGS) $(WAYLAND_CFLAGS) $(INCLUDES) -I $(LINUX_OBJPATH) -c $< -o $@
-
-$(LINUX_OBJPATH)/wlgui/%.o: $(SRCPATH)/wlgui/%.cpp $(SRCPATH)/wlgui/*.h
+$(LINUX_OBJPATH)/%.o: $(SRCPATH)/core/%.cpp $(INCPATH)/*.h
 	@mkdir -p $(dir $@)
-	$(CC) $(CXXFLAGS) $(WAYLAND_CFLAGS) $(INCLUDES) -I $(LINUX_OBJPATH) -c $< -o $@
+	$(CC) $(CXXFLAGS) $(WAYLAND_CFLAGS) $(INCLUDES) -I . -I $(LINUX_OBJPATH) -c $< -o $@
+
+$(LINUX_OBJPATH)/%.o: $(SRCPATH)/linux/%.cpp $(INCPATH)/*.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CXXFLAGS) $(WAYLAND_CFLAGS) $(INCLUDES) -I . -I $(LINUX_OBJPATH) -c $< -o $@
+
+$(LINUX_OBJPATH)/wlgui/%.o: wlgui/%.cpp wlgui/*.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CXXFLAGS) $(WAYLAND_CFLAGS) $(INCLUDES) -I . -I $(LINUX_OBJPATH) -c $< -o $@
 
 $(WGUI_OBJ): $(LINUX_OBJPATH)/xdg-shell-protocol.h $(LINUX_OBJPATH)/xdg-decoration-protocol.h $(LINUX_OBJPATH)/plasma-window-management-protocol.h
 
