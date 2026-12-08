@@ -1,7 +1,6 @@
 #include <windows.h>
 #include <commctrl.h>
 #include "hexcalc.h"
-#include "helper.h"
 #include "test.h"
 
 #if _DEBUG
@@ -11,6 +10,7 @@
 #define IDC_MAIN_INPUT	101
 #define IDC_MAIN_OUTPUT	102
 #define IDC_ALWAYSTOP_CHECKBOX 103
+#define IDC_BITWIDTH_COMBO 104
 #pragma comment( lib, "comctl32.lib") 
 #pragma comment(linker,"\"/manifestdependency:type='win32' \
 name='Microsoft.Windows.Common-Controls' version='6.0.0.0' \
@@ -18,19 +18,97 @@ processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
 const char g_szClassName[] = "WinHexCalc";
 
+static int currentBitWidth(HWND hBitWidth)
+{
+	switch (SendMessage(hBitWidth, CB_GETCURSEL, 0, 0))
+	{
+	case 0: return 16;
+	case 1: return 32;
+	default: return 64;
+	}
+}
+
+static void formatBinary(uint64_t value, int bits, char* out)
+{
+	int pos = 0;
+	for (int bit = bits - 1; bit >= 0; --bit)
+	{
+		if (bit != bits - 1 && (bits - 1 - bit) % 8 == 0)
+			out[pos++] = '-';
+		out[pos++] = ((value >> bit) & 1) ? '1' : '0';
+	}
+	out[pos] = 0;
+}
+
+static void updateOutput(HWND hInput, HWND hOutput, HWND hBitWidth)
+{
+	char buffer[256];
+	char outputString[512];
+	char binaryOutput[128];
+	char binaryBlock[128];
+
+	GetWindowText(hInput, buffer, sizeof(buffer));
+	if (!buffer[0])
+	{
+		SetWindowText(hOutput, "");
+		return;
+	}
+
+	Evaluate eval;
+	int64_t result = eval.Eval(buffer);
+
+	int bits = currentBitWidth(hBitWidth);
+	uint64_t mask = bits == 64 ? ~0ull : ((1ull << bits) - 1);
+	uint64_t unsignedResult = static_cast<uint64_t>(result) & mask;
+	int64_t signedResult = static_cast<int64_t>(unsignedResult);
+	if (bits < 64 && (unsignedResult & (1ull << (bits - 1))))
+		signedResult = static_cast<int64_t>(unsignedResult | ~mask);
+
+	char text[9] = {};
+	for (int i = 0; i < bits / 8; ++i)
+	{
+		unsigned char c = static_cast<unsigned char>((unsignedResult >> (i * 8)) & 0xff);
+		text[i] = (c >= 32 && c < 127) ? static_cast<char>(c) : '.';
+	}
+
+	if (bits == 64)
+	{
+		char high[80];
+		formatBinary(unsignedResult >> 32, 32, high);
+		formatBinary(unsignedResult & 0xffffffff, 32, binaryOutput);
+		snprintf(binaryBlock, sizeof(binaryBlock), " Binary  : %s\r\n           %s", high, binaryOutput);
+	}
+	else
+	{
+		formatBinary(unsignedResult, bits, binaryOutput);
+		snprintf(binaryBlock, sizeof(binaryBlock), " Binary  : %s", binaryOutput);
+	}
+
+	snprintf(outputString, sizeof(outputString),
+		" Signed  : %lld\r\n"
+		"\r\n"
+		" Unsigned: %llu\r\n"
+		"\r\n"
+		" Hex     : 0x%0*llX\r\n"
+		"\r\n"
+		"%s\r\n"
+		"\r\n"
+		" String  : %s",
+		static_cast<long long>(signedResult),
+		static_cast<unsigned long long>(unsignedResult),
+		bits / 4, static_cast<unsigned long long>(unsignedResult),
+		binaryBlock, text);
+	SetWindowText(hOutput, outputString);
+}
+
 // Step 4: the Window Procedure
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
 	static HWND hOutput;
 	static HWND hInput;
 	static HWND hAlwaysTop;
+	static HWND hBitWidth;
 	static HBRUSH hBrush;
-
-	char buffer[256];
-	char outputString[256];
-	char binaryOutput[256];
-	char binaryOutput2[256];
-	Evaluate eval;
 
 	switch (msg)
 	{
@@ -57,6 +135,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			if (hAlwaysTop == NULL)
 				MessageBox(hwnd, "Could not create check box.", "Error", MB_OK | MB_ICONERROR);
 
+			hBitWidth = CreateWindowEx(0, "COMBOBOX", "",
+				WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+				0, 0, 0, 0,
+				hwnd, (HMENU)IDC_BITWIDTH_COMBO, GetModuleHandle(NULL), NULL);
+			if (hBitWidth == NULL)
+				MessageBox(hwnd, "Could not create combo box.", "Error", MB_OK | MB_ICONERROR);
+			SendMessage(hBitWidth, CB_ADDSTRING, 0, (LPARAM)"16-bit");
+			SendMessage(hBitWidth, CB_ADDSTRING, 0, (LPARAM)"32-bit");
+			SendMessage(hBitWidth, CB_ADDSTRING, 0, (LPARAM)"64-bit");
+			SendMessage(hBitWidth, CB_SETCURSEL, 2, 0);
+
 			hfDefault = CreateFont(-17, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FF_DONTCARE, "Courier New");
 			//hfDefault=CreateFont(-17,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,DEFAULT_QUALITY,FF_DONTCARE,"Consolas");
 
@@ -65,6 +154,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			//hfDefault = GetStockObject(DEFAULT_GUI_FONT);
 			SendMessage(hInput, WM_SETFONT, (WPARAM)hfDefault, MAKELPARAM(FALSE, 0));
 			SendMessage(hOutput, WM_SETFONT, (WPARAM)hfDefault, MAKELPARAM(FALSE, 0));
+			SendMessage(hBitWidth, WM_SETFONT, (WPARAM)hfDefault, MAKELPARAM(FALSE, 0));
 			
 			// set default focus on text input control
 			SetFocus(hInput);
@@ -80,31 +170,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 			SetWindowPos(hOutput, NULL, 10, 50, rcClient.right - 20, rcClient.bottom - 100, SWP_NOZORDER);
 			SetWindowPos(hInput, NULL, 10, 10, rcClient.right - 20, 30, SWP_NOZORDER);
 			SetWindowPos(hAlwaysTop, NULL, rcClient.right - 140, rcClient.bottom - 40, 160, 30, SWP_NOZORDER);
+			SetWindowPos(hBitWidth, NULL, 10, rcClient.bottom - 40, 100, 200, SWP_NOZORDER);
 			break;
 		}
 		case WM_COMMAND:
 		{
-			if (lParam == (LPARAM)hInput &&  HIWORD(wParam) == EN_CHANGE)
+			if (lParam == (LPARAM)hInput && HIWORD(wParam) == EN_CHANGE)
 			{
-				GetWindowText(hInput, buffer, sizeof(buffer));
-				int64_t result = eval.Eval(buffer);
-				printToBinary((result >> 32), binaryOutput);
-				printToBinary((result & 0xffffffff), binaryOutput2);
-				int64_t strBuffer[2] = {};
-				*(strBuffer) = result;
-				snprintf(outputString, sizeof(outputString),
-					"\r\n Signed  : %I64d"
-					"\r\n"
-					"\r\n Unsigned: %I64u"
-					"\r\n"
-					"\r\n Hex     : 0x%016llX"
-					"\r\n"
-					"\r\n Binary  : %s"
-					"\r\n           %s"
-					"\r\n"
-					"\r\n String  : %s", result, result, result, binaryOutput, binaryOutput2, (char *)strBuffer);
-				SetWindowText(hOutput, outputString);
-
+				updateOutput(hInput, hOutput, hBitWidth);
+			}
+			else if (lParam == (LPARAM)hBitWidth && HIWORD(wParam) == CBN_SELCHANGE)
+			{
+				updateOutput(hInput, hOutput, hBitWidth);
 			}
 			else if (HIWORD(wParam) == BN_CLICKED && LOWORD(wParam) == IDC_ALWAYSTOP_CHECKBOX)
 			{
