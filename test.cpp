@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <cstring>
 #include "hexcalc.h"
 #include "test.h"
 

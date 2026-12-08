@@ -1,5 +1,5 @@
 #include <windows.h>
-#include <commctrl.h >
+#include <commctrl.h>
 #include "hexcalc.h"
 #include "helper.h"
 #include "test.h"

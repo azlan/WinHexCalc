@@ -5,11 +5,11 @@ LIBS=-lgdi32 -lcomctl32
 
 ifeq ($(DEBUG),yes)
 	CXXFLAGS=-Wall -W -Os -g 
-	LDFLAGS=-Wall -W -s -g 
+	LDFLAGS=-Wall -W -s -g -mwindows
 	
 else
 	CXXFLAGS=-Wall -W -Os 
-	LDFLAGS=-Wall -W -s
+	LDFLAGS=-Wall -W -s -mwindows
 endif
 
 INCPATH=.
