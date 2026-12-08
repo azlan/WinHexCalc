@@ -32,7 +32,7 @@ private:
 
 	static Token scanNumber(char* start);
 	void nextToken();
-	int64_t nud();
+	int64_t parsePrefix();
 	int64_t parseExpr(int minBp);
 	static int bindingPower(const Token& token);
 	int64_t apply(const Token& op, int64_t lhs, int64_t rhs);

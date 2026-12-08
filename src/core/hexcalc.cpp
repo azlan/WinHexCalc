@@ -205,7 +205,7 @@ int64_t Evaluate::apply(const Token& op, int64_t lhs, int64_t rhs)
 }
 
 // Null denotation: prefix operators, parentheses, and values.
-int64_t Evaluate::nud()
+int64_t Evaluate::parsePrefix()
 {
 	Token token = _cur;
 
@@ -252,7 +252,7 @@ int64_t Evaluate::nud()
 // Pratt / top-down operator precedence parsing loop.
 int64_t Evaluate::parseExpr(int minBp)
 {
-	int64_t left = nud();
+	int64_t left = parsePrefix();
 	bool divByZero = false;
 
 	for (;;) {
