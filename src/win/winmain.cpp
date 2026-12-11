@@ -330,7 +330,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow)
 	hwnd = CreateWindowEx(
 		WS_EX_CLIENTEDGE,
 		g_szClassName,
-		"WinHexCalc v0.2 - https://www.github.com/azlan/WinHexCalc",
+		"WinHexCalc v0.3 - https://www.github.com/azlan/WinHexCalc",
 		WS_OVERLAPPEDWINDOW,
 		CW_USEDEFAULT, CW_USEDEFAULT, scale(630), scale(400),
 		NULL, NULL, hInstance, NULL);
