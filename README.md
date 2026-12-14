@@ -118,7 +118,7 @@ toggles `HWND_TOPMOST`.
 
 ### Linux/Wayland (`src/linux/waylandmain.cpp`)
 
-![WinHexCalc (Wayland) evaluating `ABCD + 1`, showing the signed,
+![WinHexCalc evaluating `ABCD + 1`, showing the signed,
 unsigned, hex, binary, and string views in 64-bit mode](assets/wayland-screenshot.png)
 
 A Wayland-native GUI built on `wlgui/` (see below). Results update

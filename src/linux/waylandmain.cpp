@@ -107,7 +107,7 @@ void draw(cairo_t* cairoContext, int width, int height, void* userData) {
 	wgui_ui_begin(app.ui, cairoContext, width, height);
 	if (!serverDecorated) {
 		wgui_rect titleRect = { 0, 0, width, WGUI_TITLE_BAR_HEIGHT };
-		wgui_title_bar(app.ui, app.window, titleRect, "WinHexCalc (Wayland)");
+		wgui_title_bar(app.ui, app.window, titleRect, "WinHexCalc " WINHEXCALC_VERSION " - https://www.github.com/azlan/WinHexCalc");
 	}
 
 	// Layout, in pixels: input at the top, the dropdown at the
@@ -140,7 +140,7 @@ int main() {
 
 	wgui_window_options options;
 	wgui_window_options_init(&options);
-	options.title = "WinHexCalc (Wayland)";
+	options.title = "WinHexCalc " WINHEXCALC_VERSION " - https://www.github.com/azlan/WinHexCalc";
 	options.width = kWindowWidth;
 	options.height = kWindowHeight;
 	// Escape hatch: wlgui adds a keycode offset by default because

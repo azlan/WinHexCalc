@@ -6,6 +6,12 @@
 #include <stdio.h>
 #include <cstdint>
 
+// Release version, shown in both front ends' title bars. Bump
+// this (only here) when releasing; see "Releasing" in AGENTS.md.
+// Titles are built by string-literal concatenation, e.g.
+// "WinHexCalc " WINHEXCALC_VERSION " - https://..." .
+#define WINHEXCALC_VERSION "v0.4"
+
 // Error codes. After Eval() finishes, GetErr() returns one of these
 // (EEE_NO_ERROR when the expression was fine).
 enum EXPR_EVAL_ERR {
