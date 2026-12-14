@@ -56,8 +56,9 @@ void updateOutput(CalculatorApp& app) {
 	}
 
 	// Eval() takes a mutable char*, while the text edit owns its
-	// string, so copy the input into our own buffer first. The same
-	// buffer is reused for the error message below.
+	// string, so copy the input into our own buffer first. (The
+	// error position reported by Eval() points into this buffer,
+	// so the error message below needs its own buffer.)
 	char buffer[256];
 	std::snprintf(buffer, sizeof(buffer), "%s", input);
 
@@ -71,9 +72,14 @@ void updateOutput(CalculatorApp& app) {
 			"division by zero"
 		};
 		char* errorPosition = eval.GetErrPos();
-		std::snprintf(buffer, sizeof(buffer), "  Error: %s at %s",
+		// Format into a separate buffer, not buffer itself:
+		// errorPosition points into buffer, and overlapping
+		// snprintf source/destination is undefined behaviour
+		// (it garbled this message in practice).
+		char message[256];
+		std::snprintf(message, sizeof(message), "  Error: %s at %s",
 			errors[eval.GetErr()], errorPosition ? errorPosition : "");
-		wgui_text_edit_set_text(app.output, buffer);
+		wgui_text_edit_set_text(app.output, message);
 		return;
 	}
 
