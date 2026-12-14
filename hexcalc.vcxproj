@@ -93,6 +93,9 @@
     <ClCompile Include="src\win\winmain.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ResourceCompile Include="src\win\hexcalc.rc" />
+  </ItemGroup>
+  <ItemGroup>
     <ClInclude Include="src\core\hexcalc.h" />
     <ClInclude Include="src\core\outputformat.h" />
     <ClInclude Include="src\core\test.h" />

@@ -2,6 +2,8 @@ CC=g++
 CC_C=gcc
 AR=ar
 LIBS=-lgdi32 -lcomctl32
+WIN_WINDRES=x86_64-w64-mingw32-windres
+XP32_WINDRES=i686-w64-mingw32-windres
 
 ifeq ($(DEBUG),yes)
 	CXXFLAGS=-Wall -W -Os -g 
@@ -24,6 +26,7 @@ LINUX_OBJPATH=$(OBJPATH)/linux
 WIN_OBJ=$(WIN_OBJPATH)/winmain.o \
     $(WIN_OBJPATH)/hexcalc.o \
     $(WIN_OBJPATH)/outputformat.o \
+    $(WIN_OBJPATH)/hexcalc.res.o \
     $(WIN_OBJPATH)/test.o
 EXEC=$(BINPATH)/hexcalc.exe
 
@@ -35,6 +38,7 @@ XP32_OBJPATH=$(OBJPATH)/xp32
 XP32_OBJ=$(XP32_OBJPATH)/winmain.o \
     $(XP32_OBJPATH)/hexcalc.o \
     $(XP32_OBJPATH)/outputformat.o \
+    $(XP32_OBJPATH)/hexcalc.res.o \
     $(XP32_OBJPATH)/test.o
 XP32_EXEC=$(BINPATH)/hexcalc-xp32.exe
 
@@ -76,6 +80,9 @@ $(WIN_OBJPATH)/%.o: $(SRCPATH)/win/%.cpp $(INCPATH)/*.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
+$(WIN_OBJPATH)/hexcalc.res.o: $(SRCPATH)/win/hexcalc.rc $(SRCPATH)/win/hexcalc.ico
+	$(WIN_WINDRES) -I $(SRCPATH)/win $< -O coff -o $@
+
 # XP32 build: same sources as the Windows build, separate object dir so
 # 32-bit and x86_64 objects never mix.
 .PHONY: xp32
@@ -95,6 +102,9 @@ $(XP32_OBJPATH)/%.o: $(SRCPATH)/core/%.cpp $(INCPATH)/*.h
 $(XP32_OBJPATH)/%.o: $(SRCPATH)/win/%.cpp $(INCPATH)/*.h
 	@mkdir -p $(dir $@)
 	$(XP32_CC) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+$(XP32_OBJPATH)/hexcalc.res.o: $(SRCPATH)/win/hexcalc.rc $(SRCPATH)/win/hexcalc.ico
+	$(XP32_WINDRES) -I $(SRCPATH)/win $< -O coff -o $@
 
 .PHONY: linux wayland clean cleanall
 

@@ -212,6 +212,14 @@
 			Filter="rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav"
 			UniqueIdentifier="{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}"
 			>
+			<File
+				RelativePath=".\src\win\hexcalc.rc"
+				>
+			</File>
+			<File
+				RelativePath=".\src\win\hexcalc.ico"
+				>
+			</File>
 		</Filter>
 	</Files>
 	<Globals>

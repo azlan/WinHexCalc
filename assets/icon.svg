@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Canonical WinHexCalc app icon (candidate B: "0x" monogram).
+     Raster sizes are generated from this file:
+       assets/icon.png        1024x1024 render
+       src/win/hexcalc.ico    multi-size Windows icon for both MinGW builds
+     Regenerate with ImageMagick (needs a DejaVu Sans bold font for the text):
+       magick -background none assets/icon.svg -resize 1024x1024 assets/icon.png
+       src/win/hexcalc.ico is a hybrid: BMP frames <=48px (XP-safe) plus PNG frames 64-256px. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d2b3d"/>
+      <stop offset="1" stop-color="#0d5e59"/>
+    </linearGradient>
+  </defs>
+
+  <!-- background -->
+  <rect x="0" y="0" width="1024" height="1024" rx="200" fill="url(#bg)"/>
+
+  <!-- circuit traces in the corners -->
+  <g stroke="#67e8f9" stroke-width="10" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <polyline points="120,300 300,300 300,430"/>
+    <polyline points="904,300 724,300 724,430"/>
+    <polyline points="120,724 300,724 300,594"/>
+    <polyline points="904,724 724,724 724,594"/>
+  </g>
+  <g fill="#67e8f9">
+    <circle cx="120" cy="300" r="20"/>
+    <circle cx="300" cy="430" r="20"/>
+    <circle cx="904" cy="300" r="20"/>
+    <circle cx="724" cy="430" r="20"/>
+    <circle cx="120" cy="724" r="20"/>
+    <circle cx="300" cy="594" r="20"/>
+    <circle cx="904" cy="724" r="20"/>
+    <circle cx="724" cy="594" r="20"/>
+  </g>
+
+  <!-- binary dots along the bottom -->
+  <g>
+    <circle cx="412" cy="830" r="13" fill="#67e8f9"/>
+    <circle cx="452" cy="830" r="13" fill="none" stroke="#67e8f9" stroke-width="7"/>
+    <circle cx="492" cy="830" r="13" fill="#67e8f9"/>
+    <circle cx="532" cy="830" r="13" fill="none" stroke="#67e8f9" stroke-width="7"/>
+    <circle cx="572" cy="830" r="13" fill="#67e8f9"/>
+    <circle cx="612" cy="830" r="13" fill="none" stroke="#67e8f9" stroke-width="7"/>
+  </g>
+
+  <!-- 0x monogram (soft shadow copy underneath) -->
+  <text x="522" y="512" font-family="DejaVu Sans, sans-serif" font-size="400" font-weight="bold" text-anchor="middle" dominant-baseline="central" fill="#000000" opacity="0.35">0x</text>
+  <text x="512" y="500" font-family="DejaVu Sans, sans-serif" font-size="400" font-weight="bold" text-anchor="middle" dominant-baseline="central" fill="#f8fafc">0x</text>
+</svg>

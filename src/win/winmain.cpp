@@ -22,6 +22,7 @@
 #define IDC_MAIN_OUTPUT 102
 #define IDC_ALWAYSTOP_CHECKBOX 103
 #define IDC_BITWIDTH_COMBO 104
+#define IDC_APP_ICON 1  // icon resource id in hexcalc.rc (keep in sync)
 #pragma comment( lib, "comctl32.lib")
 #pragma comment(linker,"\"/manifestdependency:type='win32' \
 name='Microsoft.Windows.Common-Controls' version='6.0.0.0' \
@@ -304,12 +305,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow)
 	windowClass.cbClsExtra = 0;
 	windowClass.cbWndExtra = 0;
 	windowClass.hInstance = hInstance;
-	windowClass.hIcon = LoadIcon(NULL, IDI_APPLICATION);
+	windowClass.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDC_APP_ICON));
 	windowClass.hCursor = LoadCursor(NULL, IDC_ARROW);
 	windowClass.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
 	windowClass.lpszMenuName = NULL;
 	windowClass.lpszClassName = g_windowClassName;
-	windowClass.hIconSm = LoadIcon(NULL, IDI_APPLICATION);
+	windowClass.hIconSm = LoadIcon(hInstance, MAKEINTRESOURCE(IDC_APP_ICON));
 	InitCommonControls();
 	if (!RegisterClassEx(&windowClass))
 	{

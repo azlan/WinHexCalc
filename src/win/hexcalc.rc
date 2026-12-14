@@ -1,0 +1,3 @@
+// Application icon (canonical design: assets/icon.svg).
+// The numeric id must match IDC_APP_ICON in winmain.cpp.
+1 ICON "hexcalc.ico"
