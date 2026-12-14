@@ -23,6 +23,7 @@ LINUX_OBJPATH=$(OBJPATH)/linux
 
 WIN_OBJ=$(WIN_OBJPATH)/winmain.o \
     $(WIN_OBJPATH)/hexcalc.o \
+    $(WIN_OBJPATH)/outputformat.o \
     $(WIN_OBJPATH)/test.o
 EXEC=$(BINPATH)/hexcalc.exe
 
@@ -41,6 +42,7 @@ WGUI_PROTO_OBJ=$(LINUX_OBJPATH)/xdg-shell-protocol.o \
 WGUI_LIB=$(LINUX_OBJPATH)/libwlgui.a
 LINUX_OBJ=$(LINUX_OBJPATH)/waylandmain.o \
     $(LINUX_OBJPATH)/hexcalc.o \
+    $(LINUX_OBJPATH)/outputformat.o \
     $(WGUI_LIB)
 
 INCLUDES=-I ./$(INCPATH)

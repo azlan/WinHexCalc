@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include "hexcalc.h"
+#include "outputformat.h"
 #include "test.h"
 
 #if _DEBUG
@@ -75,24 +76,9 @@ static int currentBitWidth(HWND hBitWidth)
 	}
 }
 
-static void formatBinary(uint64_t value, int bits, char* out)
-{
-	int pos = 0;
-	for (int bit = bits - 1; bit >= 0; --bit)
-	{
-		if (bit != bits - 1 && (bits - 1 - bit) % 8 == 0)
-			out[pos++] = '-';
-		out[pos++] = ((value >> bit) & 1) ? '1' : '0';
-	}
-	out[pos] = 0;
-}
-
 static void updateOutput(HWND hInput, HWND hOutput, HWND hBitWidth)
 {
 	char buffer[256];
-	char outputString[512];
-	char binaryOutput[128];
-	char binaryBlock[128];
 
 	GetWindowText(hInput, buffer, sizeof(buffer));
 	if (!buffer[0])
@@ -104,47 +90,11 @@ static void updateOutput(HWND hInput, HWND hOutput, HWND hBitWidth)
 	Evaluate eval;
 	int64_t result = eval.Eval(buffer);
 
-	int bits = currentBitWidth(hBitWidth);
-	uint64_t mask = bits == 64 ? ~0ull : ((1ull << bits) - 1);
-	uint64_t unsignedResult = static_cast<uint64_t>(result) & mask;
-	int64_t signedResult = static_cast<int64_t>(unsignedResult);
-	if (bits < 64 && (unsignedResult & (1ull << (bits - 1))))
-		signedResult = static_cast<int64_t>(unsignedResult | ~mask);
-
-	char text[9] = {};
-	for (int i = 0; i < bits / 8; ++i)
-	{
-		unsigned char c = static_cast<unsigned char>((unsignedResult >> (i * 8)) & 0xff);
-		text[i] = (c >= 32 && c < 127) ? static_cast<char>(c) : '.';
-	}
-
-	if (bits == 64)
-	{
-		char high[80];
-		formatBinary(unsignedResult >> 32, 32, high);
-		formatBinary(unsignedResult & 0xffffffff, 32, binaryOutput);
-		snprintf(binaryBlock, sizeof(binaryBlock), " Binary  : %s\r\n           %s", high, binaryOutput);
-	}
-	else
-	{
-		formatBinary(unsignedResult, bits, binaryOutput);
-		snprintf(binaryBlock, sizeof(binaryBlock), " Binary  : %s", binaryOutput);
-	}
-
-	snprintf(outputString, sizeof(outputString),
-		" Signed  : %lld\r\n"
-		"\r\n"
-		" Unsigned: %llu\r\n"
-		"\r\n"
-		" Hex     : 0x%0*llX\r\n"
-		"\r\n"
-		"%s\r\n"
-		"\r\n"
-		" String  : %s",
-		static_cast<long long>(signedResult),
-		static_cast<unsigned long long>(unsignedResult),
-		bits / 4, static_cast<unsigned long long>(unsignedResult),
-		binaryBlock, text);
+	// Show the result at the selected width. The Windows edit control
+	// needs CRLF line endings; the formatting itself is shared with
+	// the Wayland front end (see src/core/outputformat.cpp).
+	char outputString[512];
+	formatResult(result, currentBitWidth(hBitWidth), "\r\n", outputString, sizeof(outputString));
 	SetWindowText(hOutput, outputString);
 }
 

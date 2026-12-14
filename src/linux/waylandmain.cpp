@@ -4,13 +4,12 @@
 #include "wlgui/wlgui.h"
 
 #include "hexcalc.h"
+#include "outputformat.h"
 
-#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 
 namespace {
 
@@ -37,16 +36,6 @@ int bitWidth(const App& app) {
 	}
 }
 
-std::string binaryString(uint64_t value, int bits) {
-	std::string out;
-	for (int bit = bits - 1; bit >= 0; --bit) {
-		if (bit != bits - 1 && (bits - 1 - bit) % 8 == 0)
-			out += '-';
-		out += ((value >> bit) & 1) ? '1' : '0';
-	}
-	return out;
-}
-
 void updateOutput(App& app) {
 	const char* input = wgui_text_edit_get_text(app.input);
 	if (!input || !*input) {
@@ -71,46 +60,11 @@ void updateOutput(App& app) {
 		return;
 	}
 
-	int bits = bitWidth(app);
-	uint64_t mask = bits == 64 ? ~0ull : ((1ull << bits) - 1);
-	uint64_t unsignedResult = static_cast<uint64_t>(result) & mask;
-	int64_t signedResult = static_cast<int64_t>(unsignedResult);
-	if (bits < 64 && (unsignedResult & (1ull << (bits - 1))))
-		signedResult = static_cast<int64_t>(unsignedResult | ~mask);
-
-	int bytes = bits / 8;
-	char text[9] = {};
-	for (int i = 0; i < bytes; ++i) {
-		unsigned char c = static_cast<unsigned char>(
-			(unsignedResult >> (i * 8)) & 0xff);
-		text[i] = std::isprint(c) ? static_cast<char>(c) : '.';
-	}
-
-	std::string binaryBlock;
-	if (bits == 64) {
-		binaryBlock = " Binary  : " +
-			binaryString(unsignedResult >> 32, 32) +
-			"\n           " +
-			binaryString(unsignedResult & 0xffffffff, 32);
-	} else {
-		binaryBlock = " Binary  : " + binaryString(unsignedResult, bits);
-	}
-
+	// Show the result at the selected width, with plain "\n" line endings.
+	// The formatting itself is shared with the Windows front end
+	// (see src/core/outputformat.cpp).
 	char lines[1024];
-	std::snprintf(lines, sizeof(lines),
-		" Signed  : %lld\n"
-		"\n"
-		" Unsigned: %llu\n"
-		"\n"
-		" Hex     : 0x%0*llX\n"
-		"\n"
-		"%s\n"
-		"\n"
-		" String  : %s",
-		static_cast<long long>(signedResult),
-		static_cast<unsigned long long>(unsignedResult),
-		bits / 4, static_cast<unsigned long long>(unsignedResult),
-		binaryBlock.c_str(), text);
+	formatResult(result, bitWidth(app), "\n", lines, sizeof(lines));
 	wgui_text_edit_set_text(app.output, lines);
 }
 

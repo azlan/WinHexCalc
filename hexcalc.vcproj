@@ -177,6 +177,10 @@
 				>
 			</File>
 			<File
+				RelativePath=".\src\core\outputformat.cpp"
+				>
+			</File>
+			<File
 				RelativePath=".\src\core\test.cpp"
 				>
 			</File>
@@ -192,6 +196,10 @@
 			>
 			<File
 				RelativePath=".\src\core\hexcalc.h"
+				>
+			</File>
+			<File
+				RelativePath=".\src\core\outputformat.h"
 				>
 			</File>
 			<File

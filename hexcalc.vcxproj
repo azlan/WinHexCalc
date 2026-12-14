@@ -88,11 +88,13 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\core\hexcalc.cpp" />
+    <ClCompile Include="src\core\outputformat.cpp" />
     <ClCompile Include="src\core\test.cpp" />
     <ClCompile Include="src\win\winmain.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\hexcalc.h" />
+    <ClInclude Include="src\core\outputformat.h" />
     <ClInclude Include="src\core\test.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

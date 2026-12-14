@@ -18,6 +18,9 @@
     <ClCompile Include="src\core\hexcalc.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\core\outputformat.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\core\test.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -27,6 +30,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\hexcalc.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\core\outputformat.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\core\test.h">
