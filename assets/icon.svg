@@ -1,51 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Canonical WinHexCalc app icon (candidate B: "0x" monogram).
-     Raster sizes are generated from this file:
+<!-- Canonical WinHexCalc app icon: slashed-zero "0x" with a binary bit row.
+     Originally AI-generated (user-supplied SVG); the amber end-pill was removed
+     and the five bit boxes respaced to fill the row. Raster sizes generated:
        assets/icon.png        1024x1024 render
-       src/win/hexcalc.ico    multi-size Windows icon for both MinGW builds
-     Regenerate with ImageMagick (needs a DejaVu Sans bold font for the text):
-       magick -background none assets/icon.svg -resize 1024x1024 assets/icon.png
-       src/win/hexcalc.ico is a hybrid: BMP frames <=48px (XP-safe) plus PNG frames 64-256px. -->
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0d2b3d"/>
-      <stop offset="1" stop-color="#0d5e59"/>
-    </linearGradient>
-  </defs>
-
-  <!-- background -->
-  <rect x="0" y="0" width="1024" height="1024" rx="200" fill="url(#bg)"/>
-
-  <!-- circuit traces in the corners -->
-  <g stroke="#67e8f9" stroke-width="10" fill="none" stroke-linejoin="round" stroke-linecap="round">
-    <polyline points="120,300 300,300 300,430"/>
-    <polyline points="904,300 724,300 724,430"/>
-    <polyline points="120,724 300,724 300,594"/>
-    <polyline points="904,724 724,724 724,594"/>
-  </g>
-  <g fill="#67e8f9">
-    <circle cx="120" cy="300" r="20"/>
-    <circle cx="300" cy="430" r="20"/>
-    <circle cx="904" cy="300" r="20"/>
-    <circle cx="724" cy="430" r="20"/>
-    <circle cx="120" cy="724" r="20"/>
-    <circle cx="300" cy="594" r="20"/>
-    <circle cx="904" cy="724" r="20"/>
-    <circle cx="724" cy="594" r="20"/>
-  </g>
-
-  <!-- binary dots along the bottom -->
-  <g>
-    <circle cx="412" cy="830" r="13" fill="#67e8f9"/>
-    <circle cx="452" cy="830" r="13" fill="none" stroke="#67e8f9" stroke-width="7"/>
-    <circle cx="492" cy="830" r="13" fill="#67e8f9"/>
-    <circle cx="532" cy="830" r="13" fill="none" stroke="#67e8f9" stroke-width="7"/>
-    <circle cx="572" cy="830" r="13" fill="#67e8f9"/>
-    <circle cx="612" cy="830" r="13" fill="none" stroke="#67e8f9" stroke-width="7"/>
-  </g>
-
-  <!-- 0x monogram (soft shadow copy underneath) -->
-  <text x="522" y="512" font-family="DejaVu Sans, sans-serif" font-size="400" font-weight="bold" text-anchor="middle" dominant-baseline="central" fill="#000000" opacity="0.35">0x</text>
-  <text x="512" y="500" font-family="DejaVu Sans, sans-serif" font-size="400" font-weight="bold" text-anchor="middle" dominant-baseline="central" fill="#f8fafc">0x</text>
+       src/win/hexcalc.ico    hybrid ICO (BMP <=48px for XP, PNG >=64px) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect x="32" y="32" width="960" height="960" rx="220" ry="220" fill="#0F172A"/>
+  <!-- 0x hex mark: bold "0x" built from shapes -->
+  <!-- zero: rounded ring with slash -->
+  <rect x="150" y="270" width="300" height="400" rx="110" ry="110" fill="none" stroke="#22D3EE" stroke-width="84"/>
+  <line x1="215" y1="620" x2="385" y2="320" stroke="#22D3EE" stroke-width="64" stroke-linecap="round"/>
+  <!-- x: two crossing strokes -->
+  <line x1="560" y1="330" x2="860" y2="640" stroke="#F8FAFC" stroke-width="88" stroke-linecap="round"/>
+  <line x1="860" y1="330" x2="560" y2="640" stroke="#F8FAFC" stroke-width="88" stroke-linecap="round"/>
+  <!-- binary bit row -->
+  <rect x="150" y="760" width="96" height="96" rx="22" fill="#22D3EE"/>
+  <rect x="307" y="760" width="96" height="96" rx="22" fill="#334155"/>
+  <rect x="464" y="760" width="96" height="96" rx="22" fill="#22D3EE"/>
+  <rect x="621" y="760" width="96" height="96" rx="22" fill="#22D3EE"/>
+  <rect x="778" y="760" width="96" height="96" rx="22" fill="#334155"/>
 </svg>
