@@ -153,7 +153,7 @@ LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam
 			inputEdit = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
 				WS_CHILD | WS_VISIBLE,
 				0, 0, 0, 0, window, (HMENU)IDC_MAIN_INPUT, GetModuleHandle(NULL), NULL);
-			if (outputEdit == NULL)
+			if (inputEdit == NULL)
 				MessageBox(window, "Could not create edit box.", "Error", MB_OK | MB_ICONERROR);
 
 			alwaysOnTopCheckBox = CreateWindowEx(0, "BUTTON", "Always on Top",
