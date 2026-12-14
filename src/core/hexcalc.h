@@ -10,7 +10,7 @@
 // this (only here) when releasing; see "Releasing" in AGENTS.md.
 // Titles are built by string-literal concatenation, e.g.
 // "WinHexCalc " WINHEXCALC_VERSION " - https://..." .
-#define WINHEXCALC_VERSION "v0.4"
+#define WINHEXCALC_VERSION "v0.5"
 
 // Error codes. After Eval() finishes, GetErr() returns one of these
 // (EvalError::NoError when the expression was fine). The numeric
