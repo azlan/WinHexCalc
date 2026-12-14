@@ -208,7 +208,7 @@ int Evaluate::operatorPrecedence(const Token& token)
 
 // Remember an error. Only the most recent one is kept: a later
 // problem replaces an earlier one.
-void Evaluate::recordError(EXPR_EVAL_ERR error, char* position)
+void Evaluate::recordError(EvalError error, char* position)
 {
 	_error = error;
 	_errorPosition = position;
@@ -226,7 +226,7 @@ int64_t Evaluate::applyOperator(const Token& operatorToken, int64_t leftValue, i
 	case '*': return leftValue * rightValue;
 	case '/':
 		if (rightValue == 0) {
-			recordError(EEE_DIVIDE_BY_ZERO, operatorToken.begin);
+			recordError(EvalError::DivideByZero, operatorToken.begin);
 			return 0;
 		}
 		return leftValue / rightValue;
@@ -254,7 +254,7 @@ int64_t Evaluate::parseValue()
 				readNextToken();
 				--_unclosedParenthesisCount;
 			} else {
-				recordError(EEE_PARENTHESIS, _currentToken.begin);
+				recordError(EvalError::Parenthesis, _currentToken.begin);
 			}
 			return value;
 		}
@@ -269,13 +269,13 @@ int64_t Evaluate::parseValue()
 		// An operator such as * with no value on its left. Report it,
 		// but leave the token in place: parseExpression() will pick it
 		// up and treat the missing left value as 0 (e.g. "*2" is 0 * 2).
-		recordError(EEE_WRONG_CHAR, startingToken.begin);
+		recordError(EvalError::InvalidCharacter, startingToken.begin);
 		return 0;
 
 	case Token::INVALID_CHARACTER:
 	case Token::RIGHT_PARENTHESIS:
 	case Token::END_OF_INPUT:
-		recordError(EEE_WRONG_CHAR, startingToken.begin);
+		recordError(EvalError::InvalidCharacter, startingToken.begin);
 		return 0;
 	}
 
@@ -317,7 +317,7 @@ int64_t Evaluate::parseExpression(int minimumPrecedence)
 int64_t Evaluate::Eval(char* expr)
 {
 	_unclosedParenthesisCount = 0;
-	_error = EEE_NO_ERROR;
+	_error = EvalError::NoError;
 	_errorPosition = nullptr;
 	_scanPosition = expr;
 	readNextToken();
@@ -325,11 +325,11 @@ int64_t Evaluate::Eval(char* expr)
 	int64_t result = parseExpression(0);
 
 	if (_unclosedParenthesisCount != 0 || _currentToken.kind == Token::RIGHT_PARENTHESIS) {
-		recordError(EEE_PARENTHESIS, _currentToken.begin);
+		recordError(EvalError::Parenthesis, _currentToken.begin);
 		return 0;
 	}
 	if (_currentToken.kind != Token::END_OF_INPUT) {
-		recordError(EEE_WRONG_CHAR, _currentToken.begin);
+		recordError(EvalError::InvalidCharacter, _currentToken.begin);
 		return 0;
 	}
 

@@ -13,12 +13,14 @@
 #define WINHEXCALC_VERSION "v0.4"
 
 // Error codes. After Eval() finishes, GetErr() returns one of these
-// (EEE_NO_ERROR when the expression was fine).
-enum EXPR_EVAL_ERR {
-	EEE_NO_ERROR = 0,
-	EEE_PARENTHESIS = 1,
-	EEE_WRONG_CHAR = 2,
-	EEE_DIVIDE_BY_ZERO = 3
+// (EvalError::NoError when the expression was fine). The numeric
+// values are also used to index the front ends' message tables,
+// so keep them (and their order) unchanged.
+enum class EvalError {
+	NoError = 0,
+	Parenthesis = 1,       // unmatched or mismatched parentheses
+	InvalidCharacter = 2,  // unexpected character/operator, trailing junk, empty input
+	DivideByZero = 3
 };
 
 // A tiny expression calculator. Its one public operation is Eval():
@@ -26,7 +28,7 @@ enum EXPR_EVAL_ERR {
 //   Evaluate eval;
 //   char text[] = "0x10 + 2 * 3";
 //   int64_t result = eval.Eval(text);   // 22
-//   if (eval.GetErr() != EEE_NO_ERROR) { /* see GetErrPos() for where */ }
+//   if (eval.GetErr() != EvalError::NoError) { /* see GetErrPos() for where */ }
 //
 // Accepted numbers: decimal (17), hexadecimal (0x1F or 1Fh), binary
 // (0b101 or 101b), octal (017), and words of up to 8 letters packed
@@ -53,7 +55,7 @@ private:
 		int64_t numberValue; // the number itself; only for NUMBER tokens
 	};
 
-	EXPR_EVAL_ERR _error;             // most recent error (see recordError)
+	EvalError _error;             // most recent error (see recordError)
 	char* _errorPosition;             // where _error happened, or nullptr if none
 	int _unclosedParenthesisCount;    // '(' seen so far minus matching ')'
 	char* _scanPosition;              // next character not yet turned into a token
@@ -65,7 +67,7 @@ private:
 	int64_t parseExpression(int minimumPrecedence);
 	static int operatorPrecedence(const Token& token);
 	int64_t applyOperator(const Token& operatorToken, int64_t leftValue, int64_t rightValue);
-	void recordError(EXPR_EVAL_ERR error, char* position);
+	void recordError(EvalError error, char* position);
 
 public:
 	// Evaluate a whole expression and return its integer value.
@@ -74,7 +76,7 @@ public:
 	// GetErr() to tell these cases apart.)
 	int64_t Eval(char* expr);
 
-	EXPR_EVAL_ERR GetErr() {
+	EvalError GetErr() {
 		return _error;
 	}
 	char* GetErrPos() {

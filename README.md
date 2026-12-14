@@ -216,8 +216,8 @@ hexcalc.sln   Visual Studio solution (.vcxproj, plus legacy .vcproj)
 `Evaluate::Eval(char*)` in `src/core/hexcalc.cpp` is a hand-written
 Pratt/top-down-operator-precedence parser with a character-level token
 scanner — no parser libraries or regex. It returns an `int64_t`; call
-`GetErr()` for an `EXPR_EVAL_ERR` (`EEE_NO_ERROR`, `EEE_PARENTHESIS`,
-`EEE_WRONG_CHAR`, `EEE_DIVIDE_BY_ZERO`) and `GetErrPos()` for a
+`GetErr()` for an `EvalError` (`EvalError::NoError`, `EvalError::Parenthesis`,
+`EvalError::InvalidCharacter`, `EvalError::DivideByZero`) and `GetErrPos()` for a
 pointer into the input buffer at the failure point. Only the last
 error encountered is reported.
 

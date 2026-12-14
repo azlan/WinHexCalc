@@ -64,8 +64,8 @@ void updateOutput(CalculatorApp& app) {
 
 	Evaluate eval;
 	int64_t result = eval.Eval(buffer);
-	if (eval.GetErr() != EEE_NO_ERROR) {
-		// One message per EXPR_EVAL_ERR value, in enum order (see
+	if (eval.GetErr() != EvalError::NoError) {
+		// One message per EvalError value, in enum order (see
 		// src/core/hexcalc.h); index 0 ("no error") is never shown.
 		static const char* errors[] = {
 			"no error", "parentheses don't match", "invalid character",
@@ -78,7 +78,7 @@ void updateOutput(CalculatorApp& app) {
 		// (it garbled this message in practice).
 		char message[256];
 		std::snprintf(message, sizeof(message), "  Error: %s at %s",
-			errors[eval.GetErr()], errorPosition ? errorPosition : "");
+			errors[static_cast<int>(eval.GetErr())], errorPosition ? errorPosition : "");
 		wgui_text_edit_set_text(app.output, message);
 		return;
 	}

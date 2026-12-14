@@ -28,8 +28,8 @@ int main()
 		// Evaluate the expression
 		Evaluate eval;
 		double res = eval.Eval(buff);
-		if(eval.GetErr() != EEE_NO_ERROR) {
-			printf("  Error: %s at %s\n", errors[eval.GetErr()], eval.GetErrPos());
+		if(eval.GetErr() != EvalError::NoError) {
+			printf("  Error: %s at %s\n", errors[static_cast<int>(eval.GetErr())], eval.GetErrPos());
 		} else {
 			printf("  = %g\n", res);
 		}
