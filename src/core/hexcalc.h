@@ -6,7 +6,8 @@
 #include <stdio.h>
 #include <cstdint>
 
-// Error codes
+// Error codes. After Eval() finishes, GetErr() returns one of these
+// (EEE_NO_ERROR when the expression was fine).
 enum EXPR_EVAL_ERR {
 	EEE_NO_ERROR = 0,
 	EEE_PARENTHESIS = 1,
@@ -14,44 +15,65 @@ enum EXPR_EVAL_ERR {
 	EEE_DIVIDE_BY_ZERO = 3
 };
 
-class Evaluate{
+// A tiny expression calculator. Its one public operation is Eval():
+//
+//   Evaluate eval;
+//   char text[] = "0x10 + 2 * 3";
+//   int64_t result = eval.Eval(text);   // 22
+//   if (eval.GetErr() != EEE_NO_ERROR) { /* see GetErrPos() for where */ }
+//
+// Accepted numbers: decimal (17), hexadecimal (0x1F or 1Fh), binary
+// (0b101 or 101b), octal (017), and words of up to 8 letters packed
+// into an integer (AB). Operators: + - * / and bitwise | ^ &. Parentheses
+// group sub-expressions. All arithmetic is 64-bit integer arithmetic.
+class Evaluate {
 private:
+	// One piece of the expression text: a number, an operator, a
+	// parenthesis, the end of the text, or one invalid character.
+	// begin/end point into the caller's buffer (they are not copies),
+	// so that buffer must stay put while Eval() is running.
 	struct Token {
-		enum Kind { END, VALUE, OP, LPAREN, RPAREN, INVALID } kind;
-		char op;
-		char* start;
-		char* end;
-		int64_t value;
+		enum Kind {
+			END_OF_INPUT,
+			NUMBER,
+			OPERATOR,
+			LEFT_PARENTHESIS,
+			RIGHT_PARENTHESIS,
+			INVALID_CHARACTER
+		} kind;
+		char operatorChar;  // the operator itself, e.g. '+'; only for OPERATOR tokens
+		char* begin;        // first character of this token
+		char* end;          // one past the last character of this token
+		int64_t numberValue; // the number itself; only for NUMBER tokens
 	};
 
-	EXPR_EVAL_ERR _err;
-	char* _err_pos;
-	int _paren_count;
-	char* _pos;
-	Token _cur;
+	EXPR_EVAL_ERR _error;             // most recent error (see recordError)
+	char* _errorPosition;             // where _error happened, or nullptr if none
+	int _unclosedParenthesisCount;    // '(' seen so far minus matching ')'
+	char* _scanPosition;              // next character not yet turned into a token
+	Token _currentToken;              // the token the parser is looking at
 
-	static Token scanNumber(char* start);
-	void nextToken();
-	int64_t parsePrefix();
-	int64_t parseExpr(int minBp);
-	static int bindingPower(const Token& token);
-	int64_t apply(const Token& op, int64_t lhs, int64_t rhs);
-	void setError(EXPR_EVAL_ERR err, char* pos);
+	static Token scanNumberToken(char* tokenBegin);
+	void readNextToken();
+	int64_t parseValue();
+	int64_t parseExpression(int minimumPrecedence);
+	static int operatorPrecedence(const Token& token);
+	int64_t applyOperator(const Token& operatorToken, int64_t leftValue, int64_t rightValue);
+	void recordError(EXPR_EVAL_ERR error, char* position);
 
 public:
-
+	// Evaluate a whole expression and return its integer value.
+	// Returns 0 if the text has leftover junk or unmatched parentheses.
+	// (A division by zero also produces 0 for that operation; check
+	// GetErr() to tell these cases apart.)
 	int64_t Eval(char* expr);
 
 	EXPR_EVAL_ERR GetErr() {
-		return _err;
+		return _error;
 	}
 	char* GetErrPos() {
-		return _err_pos;
+		return _errorPosition;
 	}
-
-
-
 };
-
 
 #endif

@@ -27,6 +27,15 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 namespace {
 
+// Operator precedence: a higher number means "do this first".
+//   2 + 3 * 4  is  2 + (3 * 4), because * (30) beats + (20).
+// Bitwise operators intentionally share one level, and a leading
+// + or - sign binds tighter than everything else.
+const int kBitwisePrecedence = 10;       // | ^ &
+const int kAddSubtractPrecedence = 20;   // + -
+const int kMultiplyDividePrecedence = 30; // * /
+const int kUnaryPrecedence = 40;         // leading + and -
+
 bool isDigit(char c) {
 	return c >= '0' && c <= '9';
 }
@@ -35,11 +44,11 @@ bool isHexDigit(char c) {
 	return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
-bool isBinDigit(char c) {
+bool isBinaryDigit(char c) {
 	return c == '0' || c == '1';
 }
 
-bool isOctDigit(char c) {
+bool isOctalDigit(char c) {
 	return c >= '0' && c <= '7';
 }
 
@@ -47,6 +56,7 @@ bool isLetter(char c) {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
+// Callers check isHexDigit(c) first, so c is known to be 0-9, a-f or A-F.
 int hexDigitValue(char c) {
 	if (isDigit(c))
 		return c - '0';
@@ -55,242 +65,271 @@ int hexDigitValue(char c) {
 	return c - 'A' + 10;
 }
 
-bool isOperator(char c) {
+bool isOperatorCharacter(char c) {
 	return c == '|' || c == '^' || c == '&' || c == '+' || c == '-' || c == '*' || c == '/';
 }
 
 } // namespace
 
-// Hand-scanned number forms, in the same order of precedence as the old regex-based parser:
-// 0xNN, NNh, 0bNN, NNb, 0NNN, decimal, and up to 8 ASCII letters packed as a 64-bit word.
-Evaluate::Token Evaluate::scanNumber(char* start)
+// Read one number starting at tokenBegin. The forms are tried in this
+// order, and the first one that matches wins:
+//   0xFF   hexadecimal, written with a 0x prefix (0XFF works too)
+//   FFh    hexadecimal, written with an h suffix (FFH works too)
+//   0b101  binary, with a 0b prefix (lower-case b only)
+//   101b   binary, with a b suffix (lower-case b only)
+//   017    octal: a leading 0 followed by digits 0-7
+//   17     decimal
+//   AB     up to 8 letters packed into an integer: 'A' sits in the
+//          lowest byte, 'B' in the next byte up, and so on
+// Anything else is reported as one INVALID_CHARACTER token.
+Evaluate::Token Evaluate::scanNumberToken(char* tokenBegin)
 {
-	char* p = start;
+	char* cursor = tokenBegin;
 	uint64_t value = 0;
 
-	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X') && isHexDigit(p[2])) {
-		p += 2;
+	// 0xFF
+	if (cursor[0] == '0' && (cursor[1] == 'x' || cursor[1] == 'X') && isHexDigit(cursor[2])) {
+		cursor += 2;
 		do {
-			value = value * 16 + hexDigitValue(*p);
-			++p;
-		} while (isHexDigit(*p));
-		return { Token::VALUE, 0, start, p, static_cast<int64_t>(value) };
+			value = value * 16 + hexDigitValue(*cursor);
+			++cursor;
+		} while (isHexDigit(*cursor));
+		return { Token::NUMBER, 0, tokenBegin, cursor, static_cast<int64_t>(value) };
 	}
 
-	char* hexEnd = p;
-	while (isHexDigit(*hexEnd))
-		++hexEnd;
-	if (hexEnd != p && (*hexEnd == 'h' || *hexEnd == 'H')) {
-		for (char* q = p; q != hexEnd; ++q)
-			value = value * 16 + hexDigitValue(*q);
-		return { Token::VALUE, 0, start, hexEnd + 1, static_cast<int64_t>(value) };
+	// FFh
+	char* endOfHexDigits = cursor;
+	while (isHexDigit(*endOfHexDigits))
+		++endOfHexDigits;
+	if (endOfHexDigits != cursor && (*endOfHexDigits == 'h' || *endOfHexDigits == 'H')) {
+		for (char* digit = cursor; digit != endOfHexDigits; ++digit)
+			value = value * 16 + hexDigitValue(*digit);
+		return { Token::NUMBER, 0, tokenBegin, endOfHexDigits + 1, static_cast<int64_t>(value) };
 	}
 
-	if (p[0] == '0' && p[1] == 'b' && isBinDigit(p[2])) {
-		p += 2;
+	// 0b101
+	if (cursor[0] == '0' && cursor[1] == 'b' && isBinaryDigit(cursor[2])) {
+		cursor += 2;
 		do {
-			value = value * 2 + (*p - '0');
-			++p;
-		} while (isBinDigit(*p));
-		return { Token::VALUE, 0, start, p, static_cast<int64_t>(value) };
+			value = value * 2 + (*cursor - '0');
+			++cursor;
+		} while (isBinaryDigit(*cursor));
+		return { Token::NUMBER, 0, tokenBegin, cursor, static_cast<int64_t>(value) };
 	}
 
-	char* binEnd = p;
-	while (isBinDigit(*binEnd))
-		++binEnd;
-	if (binEnd != p && *binEnd == 'b') {
-		for (char* q = p; q != binEnd; ++q)
-			value = value * 2 + (*q - '0');
-		return { Token::VALUE, 0, start, binEnd + 1, static_cast<int64_t>(value) };
+	// 101b
+	char* endOfBinaryDigits = cursor;
+	while (isBinaryDigit(*endOfBinaryDigits))
+		++endOfBinaryDigits;
+	if (endOfBinaryDigits != cursor && *endOfBinaryDigits == 'b') {
+		for (char* digit = cursor; digit != endOfBinaryDigits; ++digit)
+			value = value * 2 + (*digit - '0');
+		return { Token::NUMBER, 0, tokenBegin, endOfBinaryDigits + 1, static_cast<int64_t>(value) };
 	}
 
-	if (p[0] == '0' && isOctDigit(p[1])) {
-		++p;
+	// 017 (a lone "0", or "08", falls through and is read as decimal below)
+	if (cursor[0] == '0' && isOctalDigit(cursor[1])) {
+		++cursor;
 		do {
-			value = value * 8 + (*p - '0');
-			++p;
-		} while (isOctDigit(*p));
-		return { Token::VALUE, 0, start, p, static_cast<int64_t>(value) };
+			value = value * 8 + (*cursor - '0');
+			++cursor;
+		} while (isOctalDigit(*cursor));
+		return { Token::NUMBER, 0, tokenBegin, cursor, static_cast<int64_t>(value) };
 	}
 
-	if (isDigit(*p)) {
+	// 17
+	if (isDigit(*cursor)) {
 		do {
-			value = value * 10 + (*p - '0');
-			++p;
-		} while (isDigit(*p));
-		return { Token::VALUE, 0, start, p, static_cast<int64_t>(value) };
+			value = value * 10 + (*cursor - '0');
+			++cursor;
+		} while (isDigit(*cursor));
+		return { Token::NUMBER, 0, tokenBegin, cursor, static_cast<int64_t>(value) };
 	}
 
-	if (isLetter(*p)) {
-		int shift = 0;
-		while (isLetter(*p) && shift < 64) {
-			value |= static_cast<uint64_t>(static_cast<unsigned char>(*p)) << shift;
-			++p;
-			shift += 8;
+	// AB
+	if (isLetter(*cursor)) {
+		int byteShift = 0;
+		while (isLetter(*cursor) && byteShift < 64) {
+			value |= static_cast<uint64_t>(static_cast<unsigned char>(*cursor)) << byteShift;
+			++cursor;
+			byteShift += 8;
 		}
-		return { Token::VALUE, 0, start, p, static_cast<int64_t>(value) };
+		return { Token::NUMBER, 0, tokenBegin, cursor, static_cast<int64_t>(value) };
 	}
 
-	return { Token::INVALID, 0, start, start + 1, 0 };
+	return { Token::INVALID_CHARACTER, 0, tokenBegin, tokenBegin + 1, 0 };
 }
 
-void Evaluate::nextToken()
+// Move to the next token and store it in _currentToken.
+void Evaluate::readNextToken()
 {
-	// The original parser only skipped spaces, not other whitespace.
-	while (*_pos == ' ')
-		++_pos;
+	// Only plain spaces are skipped, not tabs or newlines.
+	while (*_scanPosition == ' ')
+		++_scanPosition;
 
-	char* start = _pos;
-	char c = *start;
+	char* tokenBegin = _scanPosition;
+	char currentChar = *tokenBegin;
 
-	if (c == '\0') {
-		_cur = { Token::END, 0, start, start, 0 };
-	} else if (c == '(' || c == ')') {
-		_cur = { c == '(' ? Token::LPAREN : Token::RPAREN, 0, start, start + 1, 0 };
-		_pos = start + 1;
-	} else if (isOperator(c)) {
-		_cur = { Token::OP, c, start, start + 1, 0 };
-		_pos = start + 1;
+	if (currentChar == '\0') {
+		_currentToken = { Token::END_OF_INPUT, 0, tokenBegin, tokenBegin, 0 };
+	} else if (currentChar == '(' || currentChar == ')') {
+		_currentToken = { currentChar == '(' ? Token::LEFT_PARENTHESIS : Token::RIGHT_PARENTHESIS, 0, tokenBegin, tokenBegin + 1, 0 };
+		_scanPosition = tokenBegin + 1;
+	} else if (isOperatorCharacter(currentChar)) {
+		_currentToken = { Token::OPERATOR, currentChar, tokenBegin, tokenBegin + 1, 0 };
+		_scanPosition = tokenBegin + 1;
 	} else {
-		_cur = scanNumber(start);
-		_pos = _cur.end;
+		_currentToken = scanNumberToken(tokenBegin);
+		_scanPosition = _currentToken.end;
 	}
 }
 
-int Evaluate::bindingPower(const Token& token)
+// How strongly does this operator grab its surroundings? 0 means
+// "not an operator", so the expression loop below stops on it.
+int Evaluate::operatorPrecedence(const Token& token)
 {
-	if (token.kind != Token::OP)
+	if (token.kind != Token::OPERATOR)
 		return 0;
 
-	// Bitwise operators share one precedence level, as in the original parser.
-	switch (token.op) {
+	switch (token.operatorChar) {
 	case '|':
 	case '^':
 	case '&':
-		return 10;
+		return kBitwisePrecedence;
 	case '+':
 	case '-':
-		return 20;
+		return kAddSubtractPrecedence;
 	case '*':
 	case '/':
-		return 30;
+		return kMultiplyDividePrecedence;
 	}
 	return 0;
 }
 
-void Evaluate::setError(EXPR_EVAL_ERR err, char* pos)
+// Remember an error. Only the most recent one is kept: a later
+// problem replaces an earlier one.
+void Evaluate::recordError(EXPR_EVAL_ERR error, char* position)
 {
-	// Like the old parser, a later error replaces an earlier one.
-	_err = err;
-	_err_pos = pos;
+	_error = error;
+	_errorPosition = position;
 }
 
-int64_t Evaluate::apply(const Token& op, int64_t lhs, int64_t rhs)
+// Work out leftValue <operator> rightValue.
+int64_t Evaluate::applyOperator(const Token& operatorToken, int64_t leftValue, int64_t rightValue)
 {
-	switch (op.op) {
-	case '|': return lhs | rhs;
-	case '^': return lhs ^ rhs;
-	case '&': return lhs & rhs;
-	case '+': return lhs + rhs;
-	case '-': return lhs - rhs;
-	case '*': return lhs * rhs;
+	switch (operatorToken.operatorChar) {
+	case '|': return leftValue | rightValue;
+	case '^': return leftValue ^ rightValue;
+	case '&': return leftValue & rightValue;
+	case '+': return leftValue + rightValue;
+	case '-': return leftValue - rightValue;
+	case '*': return leftValue * rightValue;
 	case '/':
-		if (rhs == 0) {
-			setError(EEE_DIVIDE_BY_ZERO, op.start);
+		if (rightValue == 0) {
+			recordError(EEE_DIVIDE_BY_ZERO, operatorToken.begin);
 			return 0;
 		}
-		return lhs / rhs;
+		return leftValue / rightValue;
 	}
-	return lhs;
+	return leftValue; // an operator we do not know: leave the value unchanged
 }
 
-// Null denotation: prefix operators, parentheses, and values.
-int64_t Evaluate::parsePrefix()
+// Read one value: a number, a parenthesised expression, or a value
+// with a leading + or - sign.
+int64_t Evaluate::parseValue()
 {
-	Token token = _cur;
+	Token startingToken = _currentToken;
 
-	switch (token.kind) {
-	case Token::VALUE:
-		nextToken();
-		return token.value;
+	switch (startingToken.kind) {
+	case Token::NUMBER:
+		readNextToken();
+		return startingToken.numberValue;
 
-	case Token::LPAREN:
-		nextToken();
-		++_paren_count;
+	case Token::LEFT_PARENTHESIS:
+		readNextToken();
+		++_unclosedParenthesisCount;
 		{
-			int64_t value = parseExpr(0);
-			if (_cur.kind == Token::RPAREN) {
-				nextToken();
-				--_paren_count;
+			int64_t value = parseExpression(0);
+			if (_currentToken.kind == Token::RIGHT_PARENTHESIS) {
+				readNextToken();
+				--_unclosedParenthesisCount;
 			} else {
-				setError(EEE_PARENTHESIS, _cur.start);
+				recordError(EEE_PARENTHESIS, _currentToken.begin);
 			}
 			return value;
 		}
 
-	case Token::OP:
-		if (token.op == '+' || token.op == '-') {
-			nextToken();
-			int64_t value = parseExpr(40); // unary binds tighter than * and /
-			return token.op == '-' ? -value : value;
+	case Token::OPERATOR:
+		if (startingToken.operatorChar == '+' || startingToken.operatorChar == '-') {
+			readNextToken();
+			// A signed value applies its sign before any * or / around it.
+			int64_t value = parseExpression(kUnaryPrecedence);
+			return startingToken.operatorChar == '-' ? -value : value;
 		}
-		// An infix-only operator in prefix position records the error but leaves
-		// the token in place, so the infix loop consumes it as 0 op rhs.
-		setError(EEE_WRONG_CHAR, token.start);
+		// An operator such as * with no value on its left. Report it,
+		// but leave the token in place: parseExpression() will pick it
+		// up and treat the missing left value as 0 (e.g. "*2" is 0 * 2).
+		recordError(EEE_WRONG_CHAR, startingToken.begin);
 		return 0;
 
-	case Token::INVALID:
-	case Token::RPAREN:
-	case Token::END:
-		setError(EEE_WRONG_CHAR, token.start);
+	case Token::INVALID_CHARACTER:
+	case Token::RIGHT_PARENTHESIS:
+	case Token::END_OF_INPUT:
+		recordError(EEE_WRONG_CHAR, startingToken.begin);
 		return 0;
 	}
 
 	return 0;
 }
 
-// Pratt / top-down operator precedence parsing loop.
-int64_t Evaluate::parseExpr(int minBp)
+// Read a value, then keep applying operators while they are strong
+// enough. minimumPrecedence says how strong an operator must be to
+// be taken here; 0 (used at the top level and inside parentheses)
+// accepts every operator. Requiring an operator to beat, rather than
+// match, the limit makes equal-strength operators group left to
+// right: 10 - 3 - 2 is (10 - 3) - 2.
+int64_t Evaluate::parseExpression(int minimumPrecedence)
 {
-	int64_t left = parsePrefix();
-	bool divByZero = false;
+	int64_t leftValue = parseValue();
+	bool encounteredDivisionByZero = false;
 
 	for (;;) {
-		int lbp = bindingPower(_cur);
-		if (lbp <= minBp)
+		int currentPrecedence = operatorPrecedence(_currentToken);
+		if (currentPrecedence <= minimumPrecedence)
 			break;
-		// The old parser returned from its factor level on division by zero,
-		// leaving any remaining * and / for the top level to flag as errors.
-		if (divByZero && lbp >= 30)
+		// After a division by zero, stop taking * and / here and let
+		// the caller report them (this preserves the error positions
+		// the original parser produced for such expressions).
+		if (encounteredDivisionByZero && currentPrecedence >= kMultiplyDividePrecedence)
 			break;
 
-		Token op = _cur;
-		nextToken();
-		int64_t right = parseExpr(lbp); // left-associative
-		left = apply(op, left, right);
-		if (op.op == '/' && right == 0)
-			divByZero = true;
+		Token operatorToken = _currentToken;
+		readNextToken();
+		int64_t rightValue = parseExpression(currentPrecedence);
+		leftValue = applyOperator(operatorToken, leftValue, rightValue);
+		if (operatorToken.operatorChar == '/' && rightValue == 0)
+			encounteredDivisionByZero = true;
 	}
 
-	return left;
+	return leftValue;
 }
 
 int64_t Evaluate::Eval(char* expr)
 {
-	_paren_count = 0;
-	_err = EEE_NO_ERROR;
-	_err_pos = nullptr;
-	_pos = expr;
-	nextToken();
+	_unclosedParenthesisCount = 0;
+	_error = EEE_NO_ERROR;
+	_errorPosition = nullptr;
+	_scanPosition = expr;
+	readNextToken();
 
-	int64_t result = parseExpr(0);
+	int64_t result = parseExpression(0);
 
-	if (_paren_count != 0 || _cur.kind == Token::RPAREN) {
-		setError(EEE_PARENTHESIS, _cur.start);
+	if (_unclosedParenthesisCount != 0 || _currentToken.kind == Token::RIGHT_PARENTHESIS) {
+		recordError(EEE_PARENTHESIS, _currentToken.begin);
 		return 0;
 	}
-	if (_cur.kind != Token::END) {
-		setError(EEE_WRONG_CHAR, _cur.start);
+	if (_currentToken.kind != Token::END_OF_INPUT) {
+		recordError(EEE_WRONG_CHAR, _currentToken.begin);
 		return 0;
 	}
 
