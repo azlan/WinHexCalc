@@ -27,6 +27,17 @@ WIN_OBJ=$(WIN_OBJPATH)/winmain.o \
     $(WIN_OBJPATH)/test.o
 EXEC=$(BINPATH)/hexcalc.exe
 
+# 32-bit Windows XP build (i686 MinGW, PE subsystem 4.00). -static-libgcc
+# keeps it self-contained: without it the exe imports libgcc_s_dw2-1.dll,
+# which stock Windows does not ship. Verified running on a real XP VM.
+XP32_CC=i686-w64-mingw32-g++
+XP32_OBJPATH=$(OBJPATH)/xp32
+XP32_OBJ=$(XP32_OBJPATH)/winmain.o \
+    $(XP32_OBJPATH)/hexcalc.o \
+    $(XP32_OBJPATH)/outputformat.o \
+    $(XP32_OBJPATH)/test.o
+XP32_EXEC=$(BINPATH)/hexcalc-xp32.exe
+
 LINUX_EXEC=$(BINPATH)/waylandcalc
 LINUX_PROTO=$(shell pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml
 DECOR_PROTO=$(shell pkg-config --variable=pkgdatadir wayland-protocols)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
@@ -64,6 +75,26 @@ $(WIN_OBJPATH)/%.o: $(SRCPATH)/core/%.cpp $(INCPATH)/*.h
 $(WIN_OBJPATH)/%.o: $(SRCPATH)/win/%.cpp $(INCPATH)/*.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+# XP32 build: same sources as the Windows build, separate object dir so
+# 32-bit and x86_64 objects never mix.
+.PHONY: xp32
+
+xp32: $(XP32_OBJPATH) $(XP32_EXEC)
+
+$(XP32_OBJPATH):
+	@mkdir -p $(XP32_OBJPATH)
+
+$(XP32_EXEC): $(XP32_OBJ)
+	$(XP32_CC) $(LDFLAGS) -static-libgcc -o $@ $^ $(LIBS)
+
+$(XP32_OBJPATH)/%.o: $(SRCPATH)/core/%.cpp $(INCPATH)/*.h
+	@mkdir -p $(dir $@)
+	$(XP32_CC) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+$(XP32_OBJPATH)/%.o: $(SRCPATH)/win/%.cpp $(INCPATH)/*.h
+	@mkdir -p $(dir $@)
+	$(XP32_CC) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
 .PHONY: linux wayland clean cleanall
 
@@ -131,4 +162,4 @@ clean:
 	rm -rf $(OBJPATH)
 
 cleanall: clean
-	rm -rf $(EXEC) $(LINUX_EXEC)
+	rm -rf $(EXEC) $(XP32_EXEC) $(LINUX_EXEC)
